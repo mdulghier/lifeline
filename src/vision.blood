@@ -1,0 +1,86 @@
+namespace lifeline
+
+pub shareable extern service Vision {
+    @objc_class("VNRecognizeTextRequest") fn text_request() -> Obj;
+    @objc_class("VNImageRequestHandler") fn handler() -> Obj;
+    @objc("initWithData:options:") fn from_data(obj: Obj, data: Obj, options: Obj) -> Option<Obj>;
+    @objc("setUsesLanguageCorrection:") fn correct(obj: Obj, value: bool);
+    @objc("performRequests:error:") fn perform(handler: Obj, requests: Obj, error: u64) -> bool;
+    @objc("results") fn results(obj: Obj) -> Option<Obj>;
+    @objc("topCandidates:") fn candidates(obj: Obj, count: u64) -> Obj;
+    @objc("boundingBox") fn bounds(obs: Obj) -> BoxRect;
+    @objc("string") fn text(candidate: Obj) -> Obj;
+    @objc("confidence") fn confidence(candidate: Obj) -> f32;
+}
+
+priv fn pixel(fraction: f64, extent: u64) -> u64 {
+    (std.num.clamp(fraction,0.0,1.0)*extent.to_f64()+0.5).to_u64()
+}
+
+priv fn recognize(bytes: [u8], w: u64, h: u64) -> Vec<Label> needs { Mac, Vision } fails { Error } {
+    let pool = Mac.pool()
+    defer Mac.drain(pool)
+    let data = Mac.data(0,bytes)
+    defer Mac.free(data)
+    let .Some(handler) = Vision.from_data(Mac.alloc(Vision.handler()),data,Mac.dict(Mac.dicts())) else {
+        fail Error { message: "Invalid screen image" }
+    }
+    defer Mac.release(handler)
+    let req = Mac.init(Mac.alloc(Vision.text_request()))
+    defer Mac.release(req)
+    Vision.correct(req,false)
+    if !Vision.perform(handler,Mac.array(Mac.arrays(),req),0) { fail Error { message: "Vision could not read this frame" } }
+    let labels: Vec<Label> = []
+    let .Some(found) = Vision.results(req) else { return labels }
+    for i in 0..Mac.count(found) {
+        let o = Mac.at(found,i)
+        let candidates = Vision.candidates(o,1)
+        if Mac.count(candidates) == 0 { continue }
+        let best = Mac.at(candidates,0)
+        let b = Vision.bounds(o)
+        let rect = Rect { x: pixel(b.x,w), r: pixel(b.x+b.w,w), y: pixel(1.0-b.y-b.h,h), b: pixel(1.0-b.y,h) }
+        if rect.r <= rect.x || rect.b <= rect.y { continue }
+        labels.push(Label { rect, text: string_of(Vision.text(best)), confidence: (Vision.confidence(best)*1000.0).to_u64() })
+    }
+    labels
+}
+
+priv fn screen_text(bytes: [u8]) -> str needs { Mac, Vision } fails { Error } {
+    let lines = recognize(bytes,10000,10000)?
+    std.text.join(lines.map { l => l.text.clone() },"\n")
+}
+
+priv fn model() -> Model fails { Error } {
+    navigator_model() catch { _ => fail Error { message: "Cannot load firmware model" } }
+}
+
+priv fn identify(m: Model, raw: [u8]) -> Screen needs { Mac,Vision } fails { Error } {
+    let img = decode_frame(raw)?
+    if embedded_screen(m,img,false)? is .Some(f) { return f.screen }
+    layout(m,normalized(img)?)?.screen
+}
+
+priv fn plan_move(m: Model, mut e: Explorer, s: Screen, question: str) -> Move fails { Error } {
+    if s.loader || s.page == "Unknown" || s.selected.is_empty() {
+        fail Error { message: "No recognized firmware selection. Nothing sent." }
+    }
+    if s.adaptive { return adaptive_move(m,mut e,s)? }
+    let target = destination(m,question,s.page,e.query)?
+    reference_move(m,s,target,false)?
+}
+
+priv fn guidance(bytes: [u8], question: str) -> str needs { Mac,Vision } fails { Error } {
+    let m = model()?
+    let s = identify(m,bytes)?
+    let e = Explorer { query: request(m,question)?, enter: false }
+    let step = plan_move(m,mut e,s,question)?
+    let item = s.selected.clone()
+    let page = s.page.clone()
+    if step.key.is_empty() {
+        let value = s.values.get(item) ?? "selected"
+        return "$page   /   $item   ·   $value"
+    }
+    let next = step.key.clone()
+    let target = step.toward.clone()
+    "$page   /   $item   ·   $next toward $target"
+}

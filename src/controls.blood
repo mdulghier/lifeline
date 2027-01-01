@@ -1,0 +1,219 @@
+namespace lifeline
+
+priv fn confirm(title: str, message: str, yes: str) -> bool needs { Mac,UI } {
+    dialog(title,message,yes).is_some()
+}
+
+priv fn question(title: str, hint: str, ok: str) -> str needs { Mac,UI } {
+    let .Some(fields) = dialog(title,hint,ok,["Enter text"]) else { return "" }
+    fields[0].trim()
+}
+
+priv fn action(mut d: Desktop, links: [Link],mut tasks: Tasks, command: str, index: u64 = 0)
+    needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs }
+    fails { Error } {
+    let cmd = command.clone()
+    let target = index
+    if cmd == "choose" {
+        if index >= d.options.len() { return }
+        cmd = d.options[index].action.clone()
+        target = d.options[index].index
+    }
+    if cmd == "opselect" {
+        choose_login(mut d,mut tasks,target)?
+        return
+    }
+    if d.picker.is_some() { close_picker(mut d,mut tasks) }
+    let query = d.query.trim()
+    d.menu = ""
+    d.message = ""
+    d.dirty = true
+    let i = d.active
+    let was_held = d.held
+    if cmd != "full" { release_input(mut d,links) }
+    if cmd == "close" { return }
+    if has_word(cmd,"palette|machines|keys|media|display|watch") {
+        d.menu = cmd
+        d.query = ""
+        d.choice = 0
+        return
+    }
+    if cmd == "add" || cmd == "once" || cmd == "opconnect" {
+        let op = cmd == "opconnect"
+        let once = cmd != "add"
+        let hint = if op { "Choose the admin login in 1Password next. Nothing is saved." }
+            else if once { "Use its HTTPS hostname. The login lasts until you disconnect." }
+            else { "Use its HTTPS hostname. Save the login in your Mac’s Keychain." }
+        let labels: Vec<str> = ["Name","Hostname or hostname:port"]
+        if !op { labels.push("Admin password") }
+        let ok = if op { "Choose in 1Password" } else if once { "Connect once" } else { "Save and connect" }
+        if dialog("Connect a Comet",hint,ok,labels,!op) is .Some(fields) {
+            let m = Machine { name:fields[0].trim(),host:std.text.ascii_lower_str(fields[1].trim()) }
+            validate_machine(m)?
+            for tile in d.tiles {
+                if tile.machine.host == m.host || tile.machine.name == m.name { fail Error { message: "Already listed. Choose Reconnect or Update login." } }
+            }
+            if op { show_picker(mut d,mut tasks,m,true)?; return }
+            if fields[2].is_empty() { fail Error { message:"Enter an admin password" } }
+            if !once {
+                let list = profiles()?
+                remember(mut list,m,fields[2])?
+            }
+            d.pending = .Some(Opening { machine: m,secret: fields[2].clone(),temporary: once })
+        }
+        return
+    }
+    if cmd == "interpret" || cmd == "proposal" {
+        let term = if cmd == "proposal" { query.clone() } else { question("Preview firmware intent","Try “enable virtualization”. The local model only suggests a change.","Interpret") }
+        if !term.is_empty() {
+            let prediction = resolve_change(model()?,term)?
+            notify(mut d,"Preview only   ·   ${prediction.target}   /   ${prediction.value}")
+        }
+        return
+    }
+    if d.tiles.is_empty() { return }
+    let name = d.tiles[i].machine.name.clone()
+    if d.wall && !has_word(cmd,"select|focus|wall|page|full|reconnect|remove|update") { fail Error { message:"Select a machine in Focus first" } }
+    if cmd == "full" { UI.full(d.window,0); return }
+    if cmd == "select" || cmd == "focus" || cmd == "wall" || cmd == "page" {
+        d.history = 0
+        d.zoom = false
+        if cmd == "select" && target < d.tiles.len() { d.active = target }
+        if cmd == "page" { d.active = if (d.active/9+1)*9 < d.tiles.len() { (d.active/9+1)*9 } else { 0u64 } }
+        d.wall = cmd == "wall" || cmd == "page"
+        return
+    }
+    if has_word(cmd,"reconnect|remove|update") && d.tiles[i].busy { fail Error { message: "Wait for the current action to finish" } }
+    let temporary = d.tiles[i].temporary
+    if cmd == "remove" {
+        if temporary { d.remove = true }
+        else if confirm("Remove $name?","Disconnect and forget the profile. The login remains in Keychain.","Remove") {
+            let list = profiles()?
+            save_list(list.filter { m => m.name != name })?
+            d.remove = true
+        }
+        return
+    }
+    if cmd == "update" || cmd == "reconnect" {
+        let m = d.tiles[i].machine.clone()
+        let key = ""
+        if temporary || cmd == "update" {
+            let .Some(fields) = dialog("Reconnect $name",m.host,if temporary { "Connect once" } else { "Save" },["Admin password"],true) else { return }
+            key = fields[0].clone()
+            validate(m,key)?
+            if !temporary { let _ = credential(m.host,key)? }
+        } else { key = credential(m.host)? }
+        d.reconnect = true
+        d.pending = .Some(Opening { machine: m,secret: key,temporary })
+        return
+    }
+    if cmd == "screen" {
+        if d.history > 0 { d.history = 0; return }
+        if !was_held && d.tiles[i].live && d.tiles[i].usb && !d.tiles[i].busy && !d.wall {
+            d.owner = std.os.into_raw(claim(input_path(d.tiles[i].machine.host)?)?)
+            d.held = true
+        }
+        return
+    }
+    if cmd == "relative" { d.tiles[i].relative = !d.tiles[i].relative; return }
+    if cmd == "zoom" || cmd == "fit" { d.zoom = cmd == "zoom"; return }
+    if cmd == "unwatch" { d.tiles[i].watch = ""; d.tiles[i].matched = false; return }
+    if cmd == "record" {
+        d.tiles[i].record = !d.tiles[i].record
+        d.tiles[i].history.clear()
+        d.history = 0
+        notify(mut d,if d.tiles[i].record { "Keeping recent frames in memory" } else { "History cleared" })
+        return
+    }
+    if cmd == "rewind" {
+        if d.tiles[i].history.is_empty() { fail Error { message: "Enable recent frames in Watch first" } }
+        d.wall = false
+        d.history = 1
+        return
+    }
+    if cmd == "teach" {
+        if dialog("Teach a watch","Enter a label and two short screen lines. These examples will be stored locally. Omit private information.","Teach",["Label","A matching line","A similar line that is not a match"]) is .Some(fields) {
+            teach_pair(fields[0],fields[1],fields[2])?
+            notify(mut d,"Use @${fields[0]} in Watch for text")
+        }
+        return
+    }
+    if cmd == "watchtext" || cmd == "watchquery" || cmd == "installer" {
+        let term = if cmd == "installer" { "Reboot Now" } else if cmd == "watchquery" { query.clone() }
+            else { question("Watch $name","Notify when text or a learned @label matches twice.","Watch") }
+        if !term.is_empty() {
+            d.tiles[i].watch = term.clone()
+            d.tiles[i].matched = false
+            notify(mut d,"Watching $name for “$term”")
+        }
+        return
+    }
+    if d.history > 0 {
+        if cmd == "capture" {
+            let path = capture_path(name)?
+            let n = d.tiles[i].history.len()
+            if d.history <= n { image_file(d.tiles[i].history[n-d.history],path)?; notify(mut d,path) }
+            return
+        }
+        fail Error { message: "Return to live video first" }
+    }
+    if cmd == "status" { submit(mut d,mut tasks,i,"status"); return }
+    if !d.tiles[i].live { fail Error { message: "No live video" } }
+    if cmd == "capture" { submit(mut d,mut tasks,i,"capture",capture_path(name)?); return }
+    if cmd == "copyimage" || cmd == "see" { submit(mut d,mut tasks,i,cmd); return }
+    if cmd == "secure" || cmd == "query" || cmd == "ask" || cmd == "navigate" {
+        let term = match cmd {
+            "secure" => "Secure Boot", "query" => query.clone(),
+            _ => question("Firmware on $name","Name a setting on this English keyboard-driven BIOS.","Continue"),
+        }
+        if term.is_empty() { return }
+        if cmd == "navigate" {
+            if confirm("Navigate on $name?","Send checked menu keys to find “$term”. Leave settings unchanged.","Navigate") {
+                submit(mut d,mut tasks,i,"navigate",term)
+            }
+        } else { submit(mut d,mut tasks,i,"ask",term) }
+        return
+    }
+    if cmd.starts_with("edid ") {
+        let size = cmd[5..cmd.len()].clone()
+        if confirm("Advertise $size on $name?","Video may drop. The target chooses its output and may require a restart.","Apply EDID") {
+            submit(mut d,mut tasks,i,"resolution",size)
+        }
+        return
+    }
+    if cmd == "mount" {
+        let iso = question("Mount on $name","Enter the name of an ISO stored on this Comet.","Mount read-only")
+        if !iso.is_empty() { submit(mut d,mut tasks,i,"mount",iso) }
+        return
+    }
+    if cmd == "eject" {
+        if confirm("Eject media on $name?","This disconnects the virtual drive.","Eject") { submit(mut d,mut tasks,i,"eject") }
+        return
+    }
+    if !d.tiles[i].usb { fail Error { message: "USB input is disconnected" } }
+    if cmd == "optype" {
+        let machine = d.tiles[i].machine.clone()
+        show_picker(mut d,mut tasks,machine,false)?
+        return
+    }
+    if cmd == "paste" {
+        let .Some(str_obj) = UI.paste(UI.pasteboard(UI.boards()),ns("public.utf8-plain-text")) else { fail Error { message:"Clipboard has no text" } }
+        let text = paste_text(string_of(str_obj))?
+        if confirm("Type into $name?","${text.len()} characters, ${text.lines().len()} lines. Uses the Comet keymap. Interior line breaks press Enter. Trailing returns removed.","Type text") {
+            submit(mut d,mut tasks,i,"type",text)
+        }
+    } else {
+        let key = if cmd == "cad" { "Ctrl+Alt+Delete" } else if cmd == "chord" { question("Send keys to $name","Use a chord such as Ctrl+Alt+F2.","Continue") }
+            else if cmd.starts_with("key ") { cmd[4..cmd.len()].clone() } else { "" }
+        if key.is_empty() { return }
+        let _ = key_path(key)?
+        if (cmd == "cad" || cmd == "chord") && !confirm("Send $key to $name?","The target may restart immediately.","Send keys") { return }
+        submit(mut d,mut tasks,i,"key",key)
+    }
+}
+
+priv fn capture_path(name: str) -> str needs { std.sys.Env,std.sys.Clock } fails { Error } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { fail Error { message:"Missing home directory" } }
+    "$home/Pictures/$name-${std.time.wall_ns()/1000000}.png"
+}

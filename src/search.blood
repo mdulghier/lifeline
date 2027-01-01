@@ -1,0 +1,149 @@
+namespace lifeline
+
+// Character features preserve similarity when OCR drops spaces.
+priv fn grams(label: str) -> Set<str> {
+    let text = "^${compact(label)}$$"
+    let bag = Set.new<str>()
+    for n in 2..5 {
+        if n <= text.len() { for i in 0..=text.len()-n { let _ = bag.insert(text[i..i+n].clone()) } }
+    }
+    bag
+}
+
+priv fn branch(label: str) -> Set<str> {
+    let stem = label.clone()
+    for tail in ["configuration","options","settings","features","featuresetup","setup","submenu"] {
+        if stem.ends_with(tail) { stem = stem[0..stem.len()-tail.len()].clone(); break }
+    }
+    if stem.len() < 3 { return grams(label) }
+    while !stem.is_empty() && std.text.is_ascii_digit(stem.byte(stem.len()-1)) { stem = stem[0..stem.len()-1].clone() }
+    grams(stem)
+}
+
+priv fn overlap(a: Set<str>, b: Set<str>) -> f32 {
+    let n: f32 = 0.0
+    for v in a.items_view() { if b.contains(v) { n += 1.0 } }
+    n
+}
+
+priv fn similarity(a: Set<str>, b: Set<str>) -> f32 {
+    overlap(a,b)/std.f32.sqrt((a.len()*b.len()).to_f32())
+}
+
+priv fn text_scores(text: str, examples: Vec<str>, weights: Vec<f32>, n: u64) -> Vec<f32> {
+    let scores = Vec.filled<f32>(n,0.0)
+    let query = grams(text)
+    for i in 0..examples.len() { accumulate(mut scores,weights,i,similarity(query,grams(examples[i]))) }
+    scores
+}
+
+priv fn search_scores(m: Model, text: str) -> Vec<f32> {
+    text_scores(text,m.examples,m.search,m.topics.len()+m.groups.len())
+}
+
+priv fn best_topic(scores: Vec<f32>, topics: Vec<str>, threshold: f32) -> str {
+    let best = maximum(scores)
+    if scores[best] < threshold { return "" }
+    for i in 0..scores.len() { if i != best && scores[best]-scores[i] < 0.2 { return "" } }
+    topics[best].clone()
+}
+
+priv fn topic(m: Model, text: str, threshold: f32) -> str {
+    best_topic(search_scores(m,text).slice(0,m.topics.len()),m.topics,threshold)
+}
+
+priv fn phrase(text: str) -> str {
+    let s = strip_start(text,"where do i|where can i|where is|where are|how do i|how can i|how is|what is|what are|is|show me|which menu has|which tab has|which page has|what menu has|what tab has|what page has|which menu contains|which tab contains|which page contains")
+    s = strip_start(s,"find|locate|get to|enable|disable|change|configure|turn on|turn off|check if|check whether|check|see if|see whether|see")
+    s = strip_start(s,"the|my")
+    s = strip_end(s,"in the bios|in bios|on this machine|on my machine|on this computer|on my computer")
+    strip_end(s,"is enabled|is disabled|is turned on|is turned off|is available|is located|enabled|disabled|turned on|turned off|available|located")
+}
+
+priv fn request_topic(m: Model, s: str, threshold: f32) -> str {
+    let name = strip_end(s,"settings|setting|options|option|menu|configuration")
+    if name != s {
+        let t = topic(m,name,0.72)
+        if !t.is_empty() { return t }
+    }
+    topic(m,s,threshold)
+}
+
+priv struct Request { label: str, topic: str, goal: str, scores: Vec<f32> }
+
+priv fn request(m: Model, question: str) -> Request fails { Error } {
+    let text = words(question)
+    if has_word(text,"passphrase|luks|disk encryption|encrypted disk|disk unlock|disk password") {
+        fail Error { message: "use the controller for disk encryption and enter the passphrase privately" }
+    }
+    if text.is_empty() || question.len() > 256 { fail Error { message: "provide one setting or short question" } }
+    let parts = std.text.ascii_lower_str(question)
+    for sep in [" and "," or "," plus ","&",",",";","+"] { parts = parts.replace(sep,"|") }
+    if parts.contains("|") {
+        let topics = Set.new<str>()
+        for p in parts.split("|") {
+            let t = request_topic(m,phrase(words(p)),0.45)
+            if !t.is_empty() { let _ = topics.insert(t) }
+        }
+        if topics.len() > 1 { fail Error { message: "ask for one destination" } }
+    }
+    let name = phrase(text)
+    let label = compact(name)
+    if label.is_empty() { fail Error { message: "provide a destination" } }
+    let t = request_topic(m,name,0.54)
+    if t == "Firmware setup" && !has_word(label,"firmwaresetup|biossetup|bios|entersetup|uefisetup") { t = "" }
+    let goal = if t.is_empty() { name } else { t.clone() }
+    Request { scores: search_scores(m,label), label, topic: t, goal }
+}
+
+priv fn match_score(m: Model, q: Request, label: str) -> u64 {
+    if label == q.label { return 8 }
+    if q.topic.is_empty() || has_any(label,"erase|clear|delete|reset|restore|discard|revoke|install|enroll|password") { return 0 }
+    if label.starts_with("current") && topic(m,label[7..label.len()],0.8) == q.topic { return 6 }
+    let category = topic(m,label,0.72)
+    if category == q.topic {
+        if (q.label.starts_with("intel") || q.label.starts_with("amd")) && label.starts_with(q.label[0..3]) { return 5 }
+        return 4
+    }
+    if q.topic == "TPM" && category == "fTPM" { 2 } else { 0 }
+}
+
+priv fn relevance(m: Model, q: Request, label: str) -> f32 {
+    let text = branch(label)
+    let best: f32 = 0.0
+    for i in 0..m.groups.len() {
+        let v = similarity(text,branch(m.groups[i]))
+        best = std.f32.max(best,v*v*q.scores[m.topics.len()+i])
+    }
+    best+0.3*overlap(text,grams(q.label))/text.len().to_f32()
+}
+
+priv fn group(label: str) -> bool {
+    if has_word(label,"advanced|security|authentication|boot|startup|config|settings|systemconfiguration|devicemanager|bootmanager|bootmaintenancemanager|bootoptions|cpuconfiguration|cpu|processorconfiguration|virtualization|trustedcomputing|trustedcomputing20|amdftpmconfiguration|securitychip|pchfwconfiguration|tpmconfiguration|tpm20security|secureboot|securebootconfiguration|securebootsettings|keymanagement|expertkeymanagement|windowsosconfiguration|usb|network|power|powermanagement|apmconfiguration|hardwaremonitor|tpmembeddedsecurity|display|graphicsconfiguration|csmconfiguration|ioportaccess|keyboardmouse|beepandalarm|memoryprotection|storage|devices|chipset|system|acpisettings|networkstackconfiguration|internaldeviceaccess|securityreportingoptions|automaticpoweron") { return true }
+    let rest = label.clone()
+    for _ in 0..4 {
+        let found = for noun in "system|platform|firmware|advanced|device|hardware|onboard|integrated|processor|cpu|chipset|security|trusted|computing|peripheral|network|storage|boot|startup|power|tpm|tcg|uefi|pci|usb|display|graphics|virtualization|authentication|controller|memory|io".split("|") {
+            if !rest.starts_with(noun) { continue }
+            rest = rest[noun.len()..rest.len()].clone()
+            if noun == "tpm" || noun == "tcg" {
+                for _ in 0..2 {
+                    if rest.is_empty() || !std.text.is_ascii_digit(rest.byte(0)) { break }
+                    rest = rest[1..rest.len()].clone()
+                }
+            }
+            break true
+        } else { false }
+        if !found { return false }
+        if has_word(rest,"configuration|options|settings|features|management|devices|menu|submenu|featuresetup|setup") { return true }
+    }
+    false
+}
+
+priv fn firmware_entry(page: str, item: str) -> bool {
+    match page {
+        "Boot picker" => item == "entersetup",
+        "GRUB" => item == "firmwaresetup" || item == "uefifirmwaresettings",
+        "systemd-boot" => item == "rebootintofirmwareinterface",
+        _ => false,
+    }
+}

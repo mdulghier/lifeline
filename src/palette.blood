@@ -1,0 +1,118 @@
+namespace lifeline
+
+priv fn choice(title: str, action: str, detail: str = "") -> Choice {
+    Choice { title: title.clone(), action: action.clone(), detail: detail.clone() }
+}
+
+priv fn choices(d: Desktop) -> Vec<Choice> {
+    if d.menu == "op" && d.picker is .Some(p) { return picker_items(p,d.query) }
+    let list: Vec<Choice> = []
+    let all = d.menu == "palette"
+    let menu = d.menu.clone()
+    if all || menu == "machines" {
+        for i in 0..d.tiles.len() {
+            list.push(Choice { title: d.tiles[i].machine.name.clone(),action:"select",detail:d.tiles[i].machine.host.clone(),index:i })
+        }
+        list.push(choice("Connect once…","once","⌘⇧N"))
+        list.push(choice("Connect with 1Password…","opconnect",if d.tiles.is_empty() { "⌃⌘P" } else { "Once" }))
+        list.push(choice("Add a machine","add","⌘N"))
+        if !d.tiles.is_empty() {
+            let temporary = d.tiles[d.active].temporary
+            list.push(choice("Reconnect","reconnect"))
+            if !temporary { list.push(choice("Update login","update")) }
+            list.push(choice(if temporary { "Disconnect" } else { "Remove machine" },"remove"))
+        }
+    }
+    if all { list.push(choice("Interpret a firmware request…","interpret","Local preview")) }
+    if !d.tiles.is_empty() && all {
+        list.push(choice("Show all machines","wall","⌘0"))
+        list.push(choice("Take control","screen","Return"))
+        list.push(choice("Type clipboard","paste","⌃⌘V"))
+        list.push(choice("Save screenshot","capture","⌃⌘S"))
+        list.push(choice("Copy screenshot","copyimage","⌃⇧⌘S"))
+        list.push(choice("Copy screen text","see","Apple Vision"))
+        list.push(choice("Locate Secure Boot in BIOS","secure","Preview"))
+        list.push(choice("Find a firmware setting…","ask","Preview"))
+        list.push(choice("Navigate to a setting…","navigate","Confirm"))
+        list.push(choice("Toggle full screen","full","⌃⌘F"))
+    }
+    if !d.tiles.is_empty() && (all || menu == "watch") {
+        list.push(choice("Watch for text…","watchtext","Two fresh frames"))
+        list.push(choice("Notify when installer offers Reboot Now","installer"))
+        list.push(choice("Teach a watch…","teach","Local examples"))
+        list.push(choice("Stop watching","unwatch"))
+        list.push(choice(if d.tiles[d.active].record { "Stop history and clear frames" } else { "Keep recent frames in memory" },"record","15 frames"))
+        list.push(choice("Review recent frames","rewind","←  →"))
+    }
+    if !d.tiles.is_empty() && (all || menu == "display") {
+        list.push(choice("Fit to window","fit"))
+        list.push(choice("Actual pixels","zoom","1:1"))
+        for size in ["1920x1080","2560x1440","3840x2160"] { list.push(choice("Advertise $size","edid $size","EDID")) }
+    }
+    if !d.tiles.is_empty() && (all || menu == "media") {
+        list.push(choice("Mount existing ISO…","mount","Read only"))
+        list.push(choice("Eject virtual media","eject"))
+        list.push(choice("Show connection and media status","status"))
+    }
+    if !d.tiles.is_empty() && (all || menu == "keys") {
+        list.push(choice("Type password from 1Password…","optype","⌃⌘P"))
+        list.push(choice("Send Ctrl+Alt+Delete","cad","⌃⌘⌫"))
+        list.push(choice("Send a key combination…","chord","USB"))
+        list.push(choice(if d.tiles[d.active].relative { "Use absolute pointer" } else { "Use relative pointer" },"relative"))
+        for key in ["Delete","F2","F12","Escape","F1","F3","F4","F5","F6","F7","F8","F9","F10","F11","PrintScreen","Insert"] {
+            list.push(choice("Send $key","key $key"))
+        }
+    }
+    let needle = std.text.ascii_lower_str(d.query.trim())
+    let results = list.filter { item => std.text.ascii_lower_str("${item.title} ${item.detail}").contains(needle) }
+    if !needle.is_empty() && all {
+        if d.tiles.is_empty() || has_word(needle,"enable|disable|turn|set|change") {
+            results.push(choice("Interpret “${d.query}”","proposal","Local preview"))
+        }
+        if d.tiles.is_empty() { return results }
+        results.push(choice("Find “${d.query}” in firmware","query","Preview"))
+        results.push(choice("Watch for “${d.query}”","watchquery","Notify"))
+    }
+    results
+}
+
+priv fn palette(v: Surface,mut d: Desktop) needs { Mac,UI } {
+    d.hits.clear()
+    d.options = choices(d)
+    if d.choice >= d.options.len() { d.choice = 0 }
+    let _ = box(v,rect(0.0,0.0,d.w,d.h),0x060609,0.0,0.55)
+    let w = 538.0
+    let x = (d.w-w)/2.0
+    let y = std.f64.min(132.0,d.h*0.17)
+    let rows = std.num.min(d.options.len(),8u64)
+    let vault = d.menu == "op"
+    let h = 104.0+std.num.max(rows,if vault { 1u64 } else { 0u64 }).to_f64()*40.0
+    let panel = box(v,rect(x,y,w,h),PANEL,14.0)
+    stroke(panel,0x514c53,1.0)
+    let placeholder = if vault { "Search 1Password by item or vault…" } else { "Search machines and commands…" }
+    let query = if d.query.is_empty() { placeholder } else { d.query.clone() }
+    label(v,rect(x+20.0,y,w-86.0,55.0),query,17.0,if d.query.is_empty() { MUTED } else { WHITE })
+    button(v,mut d,rect(x+w-56.0,y+11.0,42.0,33.0),"esc","close")
+    let _ = box(v,rect(x,y+54.0,w,1.0),LINE)
+    let offset = if d.choice >= rows { d.choice+1-rows } else { 0u64 }
+    for i in offset..offset+rows {
+        let c = d.options[i]
+        let top = y+62.0+(i-offset).to_f64()*40.0
+        let b = rect(x+8.0,top,w-16.0,38.0)
+        if i == d.choice { let _ = box(v,b,0x39363c,7.0) }
+        label(v,rect(x+22.0,top,w-232.0,38.0),c.title,14.0,WHITE,0.15)
+        label(v,rect(x+w-207.0,top,185.0,38.0),c.detail,12.0,MUTED,0.0,"right")
+        hit(mut d,b,"choose",i)
+    }
+    if vault && d.picker is .Some(p) {
+        let target = if p.login { "Connect once" } else { "Type password" }
+        if rows == 0 {
+            let hint = if p.loading { "Waiting for 1Password…" } else { "No matching logins" }
+            label(v,rect(x+21.0,y+62.0,w-42.0,38.0),hint,14.0,MUTED)
+        }
+        label(v,rect(x+21.0,y+h-40.0,w-42.0,38.0),"$target   ·   ${p.target.name}   ·   ${p.target.host}",12.0,MUTED)
+        return
+    }
+    let target = if d.tiles.is_empty() { "Lifeline" } else { d.tiles[d.active].machine.name.clone() }
+    label(v,rect(x+21.0,y+h-40.0,w-42.0,38.0),"$target     ·     ↑ ↓ select     ↵ open",12.0,MUTED)
+}

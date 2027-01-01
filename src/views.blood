@@ -1,0 +1,212 @@
+namespace lifeline
+
+priv fn still(data: [u8]) -> Option<Obj> needs { Mac,UI } {
+    let bytes = Mac.data(0,data)
+    defer Mac.free(bytes)
+    let .Some(src) = UI.source(bytes,0) else { return .None }
+    defer Mac.free(src)
+    UI.decode(src,0,0)
+}
+
+priv fn video(v: Surface,t: Tile,bounds: BoxRect,captured: bool, history: u64 = 0,zoom: bool = false) -> BoxRect needs { Mac,UI } {
+    let b = aligned(bounds,v.scale)
+    let frame = box(v,b,0x08080a,9.0)
+    UI.clip(frame,true)
+    let w = t.player.w.to_f64()
+    let h = t.player.h.to_f64()
+    let area = aligned(if zoom && w > 0.0 { rect(b.x+(b.w-w/v.scale)/2.0,b.y+(b.h-h/v.scale)/2.0,w/v.scale,h/v.scale) } else { fit(b,w,h) },v.scale)
+    if history > 0 && history <= t.history.len() {
+        if still(t.history[t.history.len()-history]) is .Some(img) {
+            UI.gravity(frame,ns("resizeAspect"))
+            UI.contents(frame,img)
+            Mac.free(img)
+        }
+    } else if t.player.presented > 0 {
+        UI.density(t.player.layer,v.scale)
+        UI.frame(t.player.layer,rect(area.x-b.x,b.h-area.h-(area.y-b.y),area.w,area.h))
+        UI.opacity(t.player.layer,if t.live { 1.0f32 } else { 0.24f32 })
+        UI.add(frame,t.player.layer)
+    } else if t.thumb is .Some(img) {
+        UI.contents(frame,img)
+        UI.gravity(frame,ns("resizeAspect"))
+    }
+    stroke(frame,if captured { RED } else { LINE },if captured { 2.0 } else { 1.0 })
+    if !t.live && history == 0 {
+        label(v,b,t.status,if b.w > 350.0 { 16.0 } else { 11.0 },MUTED,0.2,"center")
+    }
+    if captured { let _ = box(v,rect(b.x+18.0,b.y+b.h-3.0,94.0,3.0),0xff7882,1.5) }
+    area
+}
+
+priv fn mark(v: Surface,b: BoxRect) needs { Mac,UI } {
+    if UI.named_image(UI.images(),ns("Lifeline")) is .Some(icon) && UI.cg_image(icon,0,0,0) is .Some(img) {
+        let layer = box(v,b,0,0.0,0.0)
+        UI.contents(layer,img)
+    } else { label(v,b,"∿",b.h*0.68,RED,0.62,"center") }
+}
+
+priv fn title_bar(v: Surface,mut d: Desktop) needs { Mac,UI } {
+    let w = d.w
+    let _ = box(v,rect(0.0,0.0,w,54.0),0x19181b)
+    let _ = box(v,rect(0.0,53.0,w,1.0),LINE)
+    let _ = box(v,rect(90.0,16.0,1.0,21.0),LINE)
+    mark(v,rect(99.0,8.0,37.0,37.0))
+    label(v,rect(135.0,0.0,92.0,53.0),"Lifeline",17.0,WHITE,0.42)
+    let bar = rect(w/2.0-150.0,11.0,300.0,32.0)
+    stroke(box(v,bar,0x222125,8.0),LINE,1.0)
+    symbol(v,rect(bar.x+11.0,19.5,15.0,15.0),"search",MUTED)
+    label(v,rect(bar.x+33.0,11.0,211.0,32.0),"Search or run a command",13.0,MUTED)
+    label(v,rect(bar.x+254.0,11.0,39.0,32.0),"⌘ K",12.0,MUTED)
+    hit(mut d,bar,"palette")
+    let group = rect(w-158.0,10.0,84.0,34.0)
+    stroke(box(v,group,0x100f11,8.0),0x2c292e,1.0)
+    for i in 0..2 {
+        let area = rect(group.x+3.0+i.to_f64()*40.0,13.0,38.0,28.0)
+        let action = if i == 0 { "focus" } else { "wall" }
+        let selected = d.wall == (i == 1)
+        if selected { stroke(box(v,area,0x343236,5.0),0x403e42,1.0) }
+        else if d.hover == action { let _ = box(v,area,0x28262a,5.0) }
+        symbol(v,area,action,if selected || d.hover == action { WHITE } else { MUTED })
+        hit(mut d,area,action)
+    }
+    let _ = box(v,rect(w-62.0,19.0,1.0,16.0),LINE)
+    let add = rect(w-50.0,13.0,36.0,28.0)
+    if d.hover == "add" { let _ = box(v,add,0x2a282c,5.0) }
+    symbol(v,add,"add",WHITE)
+    hit(mut d,add,"add")
+}
+
+priv fn badge(v: Surface,t: Tile,b: BoxRect,active: bool,detail: str) needs { Mac,UI } {
+    let ink = if active { RED } else if t.live { GREEN } else { AMBER }
+    let _ = box(v,rect(b.x+2.0,b.y+b.h*0.5-3.0,6.0,6.0),ink,3.0)
+    let name = t.machine.name.clone()
+    label(v,rect(b.x+16.0,b.y,b.w-51.0,b.h),name,13.5,if active { RED } else { WHITE },0.24)
+    label(v,rect(b.x+b.w-100.0,b.y,98.0,b.h),detail,11.0,MUTED,0.0,"right",true)
+}
+
+priv fn overview(v: Surface,mut d: Desktop) needs { Mac,UI } {
+    let count = d.tiles.len()
+    let cols: u64 = if count < 2 { 1 } else if count <= 4 { 2 } else { 3 }
+    let rows = std.num.min(3u64,(count+cols-1)/cols)
+    let cw = (d.w-20.0)/cols.to_f64()
+    let ch = (d.h-85.0)/rows.to_f64()
+    let start = (d.active/9)*9
+    for i in start..std.num.min(count,start+9) {
+        let x = 18.0+((i-start)%cols).to_f64()*cw
+        let y = 68.0+((i-start)/cols).to_f64()*ch
+        let area = rect(x,y,cw-16.0,ch-42.0)
+        let t = d.tiles[i]
+        let _ = video(v,t,area,false)
+        badge(v,t,rect(x,y+area.h,cw-16.0,33.0),false,if t.live { "${t.rate} fps  ·  ${t.latency} ms" } else { "Offline" })
+        hit(mut d,area,"select",i)
+    }
+    if count > 9 { button(v,mut d,rect(d.w/2.0-65.0,d.h-28.0,130.0,26.0),"Next group  ›","page") }
+}
+
+priv fn focused(v: Surface,mut d: Desktop) needs { Mac,UI } {
+    let w = d.w
+    let h = d.h
+    let side = std.num.clamp(w*0.181,166.0,252.0)
+    let _ = box(v,rect(0.0,54.0,side,h-54.0),0x1a191c)
+    let _ = box(v,rect(side,54.0,1.0,h-54.0),LINE)
+    label(v,rect(17.0,54.0,96.0,47.0),"Sessions",13.0,MUTED,0.22)
+    button(v,mut d,rect(side-50.0,61.0,38.0,30.0),"•••","machines")
+    let slots = std.num.max(2u64,((h-110.0)/((side-32.0)*0.48+40.0)).to_u64())
+    let start = (d.active/slots)*slots
+    let ch = std.f64.min((h-110.0)/slots.to_f64(),(side-32.0)*0.5625+44.0)
+    for i in start..std.num.min(start+slots,d.tiles.len()) {
+        let t = d.tiles[i]
+        let y = 101.0+ch*(i-start).to_f64()
+        let b = rect(16.0,y,side-32.0,ch-40.0)
+        if i == d.active {
+            let frame = box(v,b,0x100f12,7.0)
+            UI.clip(frame,true)
+            if t.thumb is .Some(img) {
+                UI.contents(frame,img)
+                UI.gravity(frame,ns("resizeAspect"))
+            } else { label(v,b,if t.live { "${t.player.w} × ${t.player.h}" } else { t.status.clone() },12.0,MUTED,0.0,"center") }
+            stroke(frame,if d.held { RED } else { 0x777079u64 },1.5)
+        } else { let _ = video(v,t,b,false) }
+        let hint = if !t.watch.is_empty() { "Watch" } else if i < 9 { "⌘${i+1}" } else { "" }
+        badge(v,t,rect(16.0,y+b.h,b.w,29.0),d.held && i == d.active,hint)
+        hit(mut d,rect(16.0,y,b.w,b.h+29.0),"select",i)
+    }
+    let x = side+18.0
+    let title = d.tiles[d.active].machine.name.clone()
+    let wide = w >= 1040.0
+    let left = w-if wide { 578.0 } else { 460.0 }
+    label(v,rect(x,54.0,left-x-42.0,49.0),title,17.0,WHITE,0.34)
+    let key = rect(left-36.0,63.0,36.0,31.0)
+    if d.hover == "optype" { let _ = box(v,key,0x2a282c,7.0) }
+    symbol(v,key,"optype",if d.hover == "optype" { WHITE } else { 0xd5d2d7u64 })
+    hit(mut d,key,"optype")
+    let items = ["Paste","Keys","Capture","Media","Watch","Display",""]
+    let actions = ["paste","keys","capture","media","watch","display","full"]
+    let widths = [60.0f64,66.0,75.0,61.0,66.0,70.0,40.0]
+    for i in 0..7 {
+        let span = widths[i]+if wide && i != 6 { 20.0 } else { 0.0 }
+        let area = rect(left,63.0,span,31.0)
+        if wide || i == 6 {
+            if d.hover == actions[i] { let _ = box(v,area,0x2a282c,7.0) }
+            let ink = if i == 4 && !d.tiles[d.active].watch.is_empty() { RED } else { 0xd5d2d7u64 }
+            symbol(v,rect(left+9.0,69.5,18.0,18.0),actions[i],ink)
+            if i != 6 { label(v,rect(left+31.0,63.0,span-31.0,31.0),items[i],13.0,ink,0.17) }
+            hit(mut d,area,actions[i])
+        } else { button(v,mut d,area,items[i],actions[i]) }
+        left += span
+    }
+    let b = rect(x,103.0,w-x-18.0,h-152.0)
+    d.surface = video(v,d.tiles[d.active],b,d.held,d.history,d.zoom)
+    hit(mut d,b,"screen")
+    let control = d.held
+    let active = d.active
+    let history = d.history
+    let t = d.tiles[active]
+    let display = if history > 0 { "History  ·  ${history}  /  ${t.history.len()}     Return to live" }
+        else if !t.live { t.status.clone() }
+        else if t.busy { "Working on $title…" }
+        else if !t.usb { "USB input disconnected" }
+        else if control { "⌨   Controlling $title     ·     Right ⌘ to release" }
+        else { "Take control   ↵" }
+    let lower = rect(x,h-48.0,w-x-320.0,47.0)
+    label(v,lower,display,13.0,if control { RED } else { WHITE },0.18)
+    let facts = if t.live { "${t.latency} ms    ${t.rate} fps    ${t.player.w} × ${t.player.h}  ﹀" } else { "Reconnect" }
+    let right = rect(w-316.0,h-48.0,298.0,47.0)
+    label(v,right,facts,12.0,MUTED,0.0,"right",true)
+    let live = t.live
+    if history > 0 { let _ = box(v,rect(x,h-50.0,w-x-18.0,2.0),AMBER) }
+    hit(mut d,lower,"screen")
+    hit(mut d,right,if live { "display" } else { "reconnect" })
+}
+
+priv fn paint(mut d: Desktop) needs { Mac,UI } {
+    UI.begin(UI.transactions())
+    UI.disable(UI.transactions(),true)
+    defer UI.commit(UI.transactions())
+    if d.scene is .Some(previous) { UI.remove(previous) }
+    let layer = UI.layer(UI.layers())
+    UI.density(layer,d.scale)
+    UI.frame(layer,rect(0.0,0.0,d.w,d.h))
+    UI.add(d.root,layer)
+    d.scene = .Some(layer)
+    let v = Surface { layer,h: d.h,scale: d.scale }
+    d.hits.clear()
+    d.dirty = false
+    title_bar(v,mut d)
+    if d.tiles.is_empty() {
+        let middle = d.h*0.49
+        mark(v,rect(d.w/2.0-53.0,middle-150.0,106.0,106.0))
+        label(v,rect(0.0,middle-37.0,d.w,40.0),"Connect your first Comet",26.0,WHITE,0.35,"center")
+        label(v,rect(0.0,middle+12.0,d.w,27.0),"Connect once or save a login in your Mac’s Keychain.",14.0,MUTED,0.0,"center")
+        button(v,mut d,rect(d.w/2.0-146.0,middle+58.0,140.0,38.0),"Connect once","once",true)
+        button(v,mut d,rect(d.w/2.0+4.0,middle+58.0,142.0,38.0),"＋   Add a machine","add")
+        button(v,mut d,rect(d.w/2.0-103.0,middle+108.0,206.0,32.0),"Connect with 1Password…","opconnect")
+    } else if d.wall { overview(v,mut d) }
+    else { focused(v,mut d) }
+    if !d.message.is_empty() {
+        let b = rect(d.w/2.0-284.0,d.h-113.0,568.0,43.0)
+        stroke(box(v,b,PANEL,11.0),0x545157,1.0)
+        label(v,b,d.message,13.0,WHITE,0.1,"center")
+    }
+    if !d.menu.is_empty() { palette(v,mut d) }
+}

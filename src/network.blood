@@ -1,0 +1,201 @@
+namespace lifeline
+
+pub shareable extern service Network {
+    fn pair(allocator: u64, host: Obj, port: u32, mut rx: u64, mut tx: u64) = "CFStreamCreatePairWithSocketToHost";
+    fn secure(rx: Obj, property: Obj, value: Obj) -> bool = "CFReadStreamSetProperty";
+    fn start(rx: Obj) -> bool = "CFReadStreamOpen";
+    fn start_write(tx: Obj) -> bool = "CFWriteStreamOpen";
+    fn close(rx: Obj) = "CFReadStreamClose";
+    fn close_write(tx: Obj) = "CFWriteStreamClose";
+    fn status(rx: Obj) -> i64 = "CFReadStreamGetStatus";
+    fn ready(rx: Obj) -> bool = "CFReadStreamHasBytesAvailable";
+    fn writable(tx: Obj) -> bool = "CFWriteStreamCanAcceptBytes";
+    fn read(rx: Obj, mut bytes: [u8]) -> i64 = "CFReadStreamRead";
+    fn write(tx: Obj, bytes: [u8]) -> i64 = "CFWriteStreamWrite";
+    fn request(allocator: u64, method: Obj, url: Obj, version: Obj) -> Obj = "CFHTTPMessageCreateRequest";
+    fn header(req: Obj, name: Obj, value: Obj) = "CFHTTPMessageSetHeaderFieldValue";
+    fn body(req: Obj, value: Obj) = "CFHTTPMessageSetBody";
+    fn fetch(allocator: u64, req: Obj) -> Option<Obj> = "CFReadStreamCreateForHTTPRequest";
+    fn property(rx: Obj, name: Obj) -> Option<Obj> = "CFReadStreamCopyProperty";
+    fn code(response: Obj) -> i64 = "CFHTTPMessageGetResponseStatusCode";
+    fn field(response: Obj, key: Obj) -> Option<Obj> = "CFHTTPMessageCopyHeaderFieldValue";
+}
+
+pub struct Session { host: str, token: str = "" }
+pub struct Response { data: Vec<u8>, cookie: str = "" }
+
+priv fn valid_host(host: str) -> bool {
+    let parts = host.split(":")
+    if parts.len() > 2 || !safe_name(parts[0], ".-") || parts[0].len() > 253 { return false }
+    if parts.len() == 1 { return true }
+    let port = std.num.parse_u64(parts[1]) ?? 0
+    port > 0 && port <= 65535
+}
+
+pub fn Session.http(s: Session, path: str, post: bool = false, body: str = "", content: str = "application/x-www-form-urlencoded") -> Response
+    needs { Mac, Network, std.sys.Clock } fails { Error } {
+    let pool = Mac.pool()
+    defer Mac.drain(pool)
+    if !valid_host(s.host) { fail Error { message: "Invalid device address" } }
+    let .Some(url) = Mac.url(Mac.urls(), ns("https://${s.host}/api/$path")) else { fail Error { message: "Invalid URL" } }
+    let req = Network.request(0, ns(if post { "POST" } else { "GET" }), url, ns("HTTP/1.1"))
+    defer Mac.free(req)
+    if !s.token.is_empty() { Network.header(req, ns("Cookie"), ns("auth_token=${s.token}")) }
+    if post {
+        let data = Mac.data(0, body)
+        defer Mac.free(data)
+        Network.header(req, ns("Content-Type"), ns(content))
+        Network.body(req, data)
+    }
+    let .Some(rx) = Network.fetch(0, req) else { fail Error { message: "Cannot create HTTPS connection" } }
+    defer Mac.free(rx)
+    if !Network.start(rx) { fail Error { message: "Cannot open HTTPS connection" } }
+    defer Network.close(rx)
+    let deadline = now()+9000
+    let bytes = std.bytes.Bytes.new()
+    let buf = Vec.filled<u8>(65536, 0)
+    while now() < deadline {
+        if Network.ready(rx) {
+            let count = Network.read(rx, mut buf)
+            if count <= 0 { break }
+            bytes.push_bytes(buf.view_of()[0..count.to_u64()])
+            if bytes.len() > 16777216 { fail Error { message: "Oversized Comet response" } }
+        } else if Network.status(rx) >= 5 { break }
+        else { pause(2) }
+    }
+    if now() >= deadline { fail Error { message: "Comet request timed out" } }
+    let .Some(meta) = Network.property(rx, ns("kCFStreamPropertyHTTPResponseHeader")) else {
+        fail Error { message: "HTTPS failed. Check the address and certificate." }
+    }
+    defer Mac.free(meta)
+    let status = Network.code(meta)
+    if status != 200 { fail Error { message: "$path returned HTTP $status" } }
+    let reply = Response { data: bytes.into_vec() }
+    if path == "auth/login" && Network.field(meta, ns("Set-Cookie")) is .Some(cookie) {
+        reply.cookie = string_of(cookie)
+        Mac.free(cookie)
+    }
+    reply
+}
+
+priv fn login(host: str, password: str) -> Session needs { Mac, Network, std.sys.Clock } fails { Error } {
+    if password.is_empty() { fail Error { message: "Password required" } }
+    let s = Session { host: host.clone() }
+    let form = "user=admin&passwd="
+    std.url.encode_form(mut form, password)
+    let reply = s.http("auth/login", true, form)?
+    let root = std.json.Cursor.new(reply.data)
+    if !(root.bool_or("ok",false) ?? false) { fail Error { message: "Login rejected" } }
+    let token = ""
+    if reply.cookie.starts_with("auth_token=") {
+        let fields = reply.cookie[11..reply.cookie.len()].clone().split(";")
+        token = fields[0].clone()
+    } else {
+        token = try { root.field("result")?.str_or("token","")? }
+            catch { _ => fail Error { message: "Invalid login response. Check two-step login." } }
+    }
+    if !safe_name(token, "._-") { fail Error { message: "No session token. Check two-step login." } }
+    s.token = token
+    s
+}
+
+pub fn Session.logout(s: Session) needs { Mac, Network, std.sys.Clock } {
+    // Cleanup is best effort when a network failure triggered disconnection.
+    if (try s.http("auth/logout", true)).is_err() { return }
+}
+
+pub struct Socket {
+    rx: Obj, tx: Obj, queue: std.bytes.Bytes = std.bytes.Bytes.new(),
+    partial: std.bytes.Bytes = std.bytes.Bytes.new(), kind: u8 = 0,
+    buf: Vec<u8> = Vec.filled<u8>(65536, 0),
+}
+
+pub fn Socket.close(c: Socket) needs { Mac, Network } {
+    Network.close(c.rx)
+    Network.close_write(c.tx)
+    Mac.free(c.rx)
+    Mac.free(c.tx)
+}
+
+pub fn Socket.write(c: Socket, data: [u8]) needs { Network, std.sys.Clock } fails { Error } {
+    let until = now()+4000
+    let i: u64 = 0
+    while i < data.len {
+        if now() > until || Network.status(c.rx) >= 5 { fail Error { message: "Stream write timeout" } }
+        if !Network.writable(c.tx) { pause(1); continue }
+        let count = Network.write(c.tx, data[i..data.len])
+        if count <= 0 { fail Error { message: "Stream closed" } }
+        i += count.to_u64()
+    }
+}
+
+pub fn Socket.pump(mut c: Socket) -> bool needs { Network } fails { Error } {
+    if !Network.ready(c.rx) {
+        if Network.status(c.rx) >= 5 { fail Error { message: "Disconnected" } }
+        return false
+    }
+    let count = Network.read(c.rx, mut c.buf)
+    if count <= 0 { fail Error { message: "Stream closed" } }
+    c.queue.push_bytes(c.buf.view_of()[0..count.to_u64()])
+    true
+}
+
+pub fn Session.socket(s: Session, path: str) -> Socket needs { Mac, Network, std.sys.Random, std.sys.Clock } fails { Error } {
+    let pool = Mac.pool()
+    defer Mac.drain(pool)
+    let parts = s.host.split(":")
+    let port = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 443 } else { 443u64 }
+    let a: u64 = 0
+    let b: u64 = 0
+    Network.pair(0,ns(parts[0]),port.to_u32(),mut a,mut b)
+    if a == 0 || b == 0 { fail Error { message: "Cannot open socket" } }
+    let c = Socket { rx: Obj { raw: a }, tx: Obj { raw: b } }
+    errdefer c.close()
+    if !Network.secure(c.rx, ns("kCFStreamPropertySocketSecurityLevel"), ns("kCFStreamSocketSecurityLevelNegotiatedSSL")) ||
+       !Network.start(c.rx) || !Network.start_write(c.tx) { fail Error { message: "TLS unavailable" } }
+    let random = std.sys.Random.bytes(16) catch { _ => fail Error { message: "No random source" } }
+    let key = std.enc.base64_str(random,.Standard)
+    let req = "GET /api/$path HTTP/1.1\r\nHost: ${s.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: $key\r\nCookie: auth_token=${s.token}\r\n\r\n"
+    c.write(req)?
+    let deadline = now()+5000
+    while now() < deadline && c.queue.len() < 32768 {
+        if !c.pump()? { pause(1); continue }
+        let end = std.bytes.find(c.queue.view_of(),0,c.queue.len(),"\r\n\r\n")
+        if end == c.queue.len() { continue }
+        let head = std.text.from_utf8_slice(c.queue.view_of()[0..end]) ?? ""
+        if !head.starts_with("HTTP/1.1 101 ") || !head.contains(http.websocket_accept_key(key)) {
+            fail Error { message: "Comet declined $path" }
+        }
+        c.queue.consume(end+4)
+        return move c
+    }
+    fail Error { message: "Timed out opening $path" }
+}
+
+pub fn Socket.send(c: Socket, op: u8, data: [u8]) needs { Network, std.sys.Random, std.sys.Clock } fails { Error } {
+    let m = std.sys.Random.bytes(4) catch { _ => fail Error { message: "No random source" } }
+    c.write(http.ws_encode_frame(true,op,data,.Some([m[0],m[1],m[2],m[3]])).view_of())?
+}
+
+pub fn Socket.next(mut c: Socket) -> Option<http.WsFrame> needs { Network, std.sys.Random, std.sys.Clock } fails { Error } {
+    loop {
+        match http.ws_decode_frame(c.queue.view_of(), 16777216) {
+            .Incomplete => if !c.pump()? { return .None },
+            .Frame { frame, consumed } => {
+                c.queue.consume(consumed)
+                if frame.masked || frame.opcode == 8 { fail Error { message: "Comet ended the session" } }
+                if frame.opcode == 9 { c.send(10, frame.payload)?; continue }
+                if frame.opcode == 10 { continue }
+                if frame.opcode != 0 { c.kind = frame.opcode; c.partial.clear() }
+                if c.partial.len()+frame.payload.len() > 16777216 { fail Error { message: "Oversize video packet" } }
+                if c.partial.is_empty() && frame.fin && frame.opcode != 0 { return .Some(move frame) }
+                c.partial.push_bytes(frame.payload)
+                if frame.fin {
+                    let bytes = std.mem.replace(mut c.partial, std.bytes.Bytes.new())
+                    return .Some(http.WsFrame { fin: true, opcode: c.kind, payload: bytes.into_vec() })
+                }
+            },
+            _ => fail Error { message: "Invalid stream packet" },
+        }
+    }
+}

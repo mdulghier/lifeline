@@ -1,0 +1,58 @@
+namespace lifeline
+
+@repr(transparent)
+@derive(Copy, Eq)
+pub struct Obj { priv raw: u64 }
+
+@repr(C)
+@derive(Copy)
+pub struct BoxRect { x: f64, y: f64, w: f64, h: f64 }
+
+pub shareable extern service Mac {
+    fn pool() -> u64 = "objc_autoreleasePoolPush";
+    fn drain(p: u64) = "objc_autoreleasePoolPop";
+    fn retain(o: Obj) -> Obj = "objc_retain";
+    fn release(o: Obj) = "objc_release";
+    fn free(o: Obj) = "CFRelease";
+    fn data(alloc: u64, bytes: [u8]) -> Obj = "CFDataCreate";
+    fn data_ptr(o: Obj) -> u64 = "CFDataGetBytePtr";
+    fn copy(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy";
+    @objc_class("NSString") fn strings() -> Obj;
+    @objc_class("NSDictionary") fn dicts() -> Obj;
+    @objc_class("NSArray") fn arrays() -> Obj;
+    @objc_class("NSURL") fn urls() -> Obj;
+    @objc_class("NSNumber") fn nums() -> Obj;
+    @objc("alloc") fn alloc(cls: Obj) -> Obj;
+    @objc("init") fn init(obj: Obj) -> Obj;
+    @objc("stringWithUTF8String:") fn string(cls: Obj, bytes: std.ffi.CStr) -> Obj;
+    @objc("UTF8String") fn utf8(o: Obj) -> u64;
+    @objc("lengthOfBytesUsingEncoding:") fn size(o: Obj, encoding: u64) -> u64;
+    @objc("length") fn length(o: Obj) -> u64;
+    @objc("numberWithBool:") fn boolean(cls: Obj, on: bool) -> Obj;
+    @objc("dictionary") fn dict(cls: Obj) -> Obj;
+    @objc("arrayWithObject:") fn array(cls: Obj, item: Obj) -> Obj;
+    @objc("objectAtIndex:") fn at(list: Obj, index: u64) -> Obj;
+    @objc("count") fn count(o: Obj) -> u64;
+    @objc("URLWithString:") fn url(cls: Obj, s: Obj) -> Option<Obj>;
+}
+
+priv fn ns(s: str) -> Obj needs { Mac } {
+    provide { std.mem.Arena } {
+        Mac.string(Mac.strings(), std.ffi.CStr.from_str(s) ?? c"")
+    }
+}
+
+priv fn bytes_at(ptr: u64, len: u64) -> Vec<u8> needs { Mac } {
+    if ptr == 0 || len == 0 || len > 33554432 { return [] }
+    let out = Vec.filled<u8>(len, 0)
+    let _ = Mac.copy(mut out, ptr, len)
+    out
+}
+
+priv fn string_of(o: Obj) -> str needs { Mac } {
+    std.text.from_utf8(bytes_at(Mac.utf8(o), Mac.size(o, 4))) ?? ""
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+priv fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }

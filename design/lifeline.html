@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lifeline · Interaction study</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:13px -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;letter-spacing:-.012em}
+button,input,select{font:inherit;letter-spacing:inherit;color:inherit}
+button{border:0;background:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;padding:0;white-space:nowrap;outline-offset:2px}
+button:focus-visible,input:focus-visible{outline:2px solid #ffc7c6}
+svg{display:block;flex-shrink:0;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,p{margin:0}
+main{width:100%;max-width:1460px;margin:auto;container-type:inline-size}
+#window{--base:#141315;--side:#191719;--line:#ffffff13;--ink:#f4f1f1;--sub:#aaa5ab;--tonic:#ff4c59;--signal:#ff3347;--mono:"SF Mono",Menlo,monospace;
+ color-scheme:dark;background:var(--base);color:var(--ink);border-radius:16px;box-shadow:inset 0 0 0 1px #ffffff18,0 2px 6px #0002;position:relative;overflow:hidden;isolation:isolate;font-size:clamp(12px,1.14cqw,15px)}
+header,.bar,.row,.tools,.brand,.traffic,.segments,.facts,.keys{display:flex;align-items:center}
+header{height:clamp(52px,5.25cqw,70px);gap:1.5cqw;justify-content:space-between;padding:0 1.65cqw;border-bottom:1px solid var(--line);background:#ffffff02}
+.brand{font-size:clamp(15px,1.5cqw,21px);font-weight:620;letter-spacing:-.045em;gap:.6cqw}
+.brand svg{height:1.35em;width:1.55em;stroke:none}
+.traffic{gap:7px;margin-right:1.15cqw}
+.traffic i{height:11px;width:11px;border-radius:50%;background:#ff605c}
+.traffic i+i{background:#ffbe44}.traffic i+i+i{background:#29c741}
+#search{position:absolute;left:50%;transform:translateX(-50%);width:32%;height:2.55em;min-width:226px;justify-content:flex-start;background:#ffffff07;border:1px solid #ffffff0f;color:var(--sub);padding:0 9px;border-radius:8px;font-size:.96em}
+#search:hover,.segments button:hover,.tools button:hover,.ico:hover,.ghost:hover{background:#ffffff0d;color:white}
+#search svg{width:1.2em}
+kbd{font:500 .9em -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:.02em;display:inline-flex;align-items:center;gap:3px;white-space:nowrap;padding:1px 5px;border:1px solid #ffffff14;border-radius:4px;color:#c0bbc1;background:#ffffff08}
+#search kbd,.grow{margin-left:auto}
+.row{gap:8px}
+.segments{padding:3px;border-radius:8px;background:#0d0c0e;box-shadow:0 0 0 1px #ffffff0c;gap:2px}
+.segments button,.ico{border-radius:5px;width:2.6em;height:2em;color:var(--sub)}
+.segments button[aria-pressed=true]{color:white;background:#343236;box-shadow:0 1px 2px #0003,inset 0 0 0 1px #ffffff0b}
+.divider{height:16px;width:1px;background:var(--line);margin:0 4px;flex-shrink:0}
+#work{display:grid;grid-template-columns:18% 1fr}
+aside{padding:0 1.25cqw 1.35cqw;background:var(--side);border-right:1px solid var(--line)}
+.bar{height:clamp(46px,4.9cqw,66px);justify-content:space-between;gap:.6em}
+aside .bar{color:var(--sub);font-weight:510;letter-spacing:0}
+aside .bar .ico{width:22px}
+#rail{display:grid;gap:1.25cqw}
+.tile{display:grid;gap:.62cqw;justify-content:stretch;min-width:0;text-align:left}
+.tile .screen{border-radius:6px;box-shadow:0 0 0 1px #ffffff12;background-color:#0a0909;filter:brightness(.85);transition:filter .12s}
+.tile:hover .screen,.tile.selected .screen{filter:none;box-shadow:0 0 0 1px #ffffff75}
+.tile.held .screen{box-shadow:0 0 0 1px #151215,0 0 0 2.5px var(--signal)}
+.tile .row{padding:0 1px;color:#d9d5d9;line-height:1.15;font-size:1em;font-weight:510;gap:7px}
+.tile.held .row{color:var(--tonic)}
+.tile .row svg{width:1.2em;height:1.14em}
+.tile .grow{color:#918d95;font:400 .85em var(--mono);letter-spacing:.02em}
+.dot{width:6px;height:6px;border-radius:50%;background:#7ccca1;display:inline-block}
+.dot.wait{background:#e8bc78}
+.dot.lost{background:transparent;outline:1px solid #afa7b0}
+.screen.last{filter:grayscale(1) brightness(.46)!important}
+.lostLabel{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;z-index:3;font-size:1.26em;font-weight:550;letter-spacing:-.02em;color:white;text-shadow:0 1px 5px #0009}
+.lostLabel small{color:#ebeaeb}
+.tile.off .screen{box-shadow:0 0 0 1px #ffffff18}
+.tile.off .row,.tile.off .grow{color:#e2c498}
+button:disabled{opacity:.42;cursor:default}
+#remote:disabled{opacity:1}
+#stage{min-width:0;display:flex;flex-direction:column;justify-content:center;padding:0 1.55cqw}
+#stage .bar:first-child{flex:1}
+h1{font-size:1.24em;font-weight:590;letter-spacing:-.035em}
+.tools{gap:.15em;margin-right:-.45em}
+.tools button,.ghost{font-size:.98em;font-weight:470;color:#d0ccd2;padding:.55em .62em;border-radius:6px;gap:6px}
+.tools .chev,.chev{width:12px;height:12px;color:#a49ea5;stroke-width:2}
+.tools svg{width:1.25em;height:1.25em}
+.screen{position:relative;overflow:hidden;isolation:isolate;aspect-ratio:16/9;width:100%;container-type:inline-size;background:#09090b;user-select:none;letter-spacing:normal}
+#remote{display:block;border-radius:8px;box-shadow:0 0 0 1px #ffffff22;cursor:pointer;position:relative;isolation:isolate}
+#remote.held{box-shadow:0 0 0 1.5px var(--signal)}
+#remote .screen{border-radius:inherit}
+#remote.zoom{overflow:hidden}
+#remote.zoom .screen{transform:scale(1.7)}
+#remote.zoom:before{content:'1:1';position:absolute;z-index:2;right:9px;bottom:9px;color:white;background:#18171ddd;border-radius:4px;padding:4px 7px;font:11px var(--mono)}
+#remote.held::after{content:'';position:absolute;left:5%;right:77%;bottom:-1px;height:2px;border-radius:3px;background:#ff6972;box-shadow:0 0 7px #ff001b88;pointer-events:none}
+#foot{flex:1;color:var(--sub);font-size:.94em;line-height:1.2;flex-wrap:wrap}
+#control{gap:7px;font-weight:550;padding:6px 0;color:var(--ink)}
+#control.held{color:var(--tonic)}
+#control svg{width:1.4em;height:1.4em}
+.hint{color:#a7a1a8;display:inline-flex;align-items:center;gap:.4em;font-size:.95em}
+.facts{gap:1em;white-space:nowrap;font:.92em var(--mono);letter-spacing:0}
+.facts button{gap:4px}
+.facts button:hover,#control:hover,.tile:hover .row{color:white}
+.wave{display:flex;align-items:center;gap:6px}
+.wave svg{width:2.6em;height:1.12em;color:#9bd8b2}
+#wall{display:grid;grid-template-columns:1fr 1fr;gap:1.4cqw;padding:1.4cqw 4cqw}
+#wall .tile .screen{filter:none;border-radius:9px}
+#wall .row{font-size:1.1em;padding:3px}
+#wall .grow{font-size:.8em}
+#work.solo{display:block}#work.solo aside,#work.solo #stage .bar:first-child{display:none}
+#work.solo #stage{padding:0}
+#work.solo #remote{border-radius:0;box-shadow:none}
+#work.solo #foot{display:flex;padding:1em 1.6em}
+#work.solo .facts{display:none}
+#work.solo #remote.held{box-shadow:0 1.5px 0 var(--signal)}
+#shade{position:absolute;inset:0;z-index:10;display:flex;justify-content:center;align-items:flex-start;padding:12px;background:#08070b73;backdrop-filter:blur(4px);overflow:auto}
+.sheet{background:#201f22f7;border:1px solid #ffffff21;width:min(510px,94%);box-shadow:0 12px 50px #0009;border-radius:15px;overflow:hidden;margin:auto auto auto;max-height:100%;overflow:auto;scrollbar-width:thin}
+.sheet h2{font-weight:570;font-size:1.25em;letter-spacing:-.03em}
+.sheet .head,.sheet .tail{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.sheet .head .ico{width:1.6em;height:1.6em}
+.sheet .tail{border-top:1px solid var(--line);border-bottom:0;font-size:.92em;color:var(--sub);padding:11px 18px}
+.sheet .body{padding:16px 18px;display:grid;gap:14px}
+.sheet p{color:#bfb9c1;line-height:1.5}
+.sheet .head input{border:0;background:none;flex:1;outline:none;font-size:1.2em;min-width:0}
+.option{width:100%;padding:11px 12px;border-radius:7px;justify-content:flex-start;text-align:left;gap:10px;font-weight:490}
+.option:hover,.option.mark{background:#ffffff0d}
+.option svg{color:#c4bec7}
+.option span.grow{font-size:.92em;color:var(--sub)}
+.opts{padding:6px}
+.primary{padding:7px 12px;border-radius:6px;background:#f3eef1;color:#171518;font-weight:560}
+.primary:hover{background:white}
+.code{background:#0003;padding:10px;border-radius:6px;font:1em/1.5 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap}
+small{font-size:.86em;font-weight:480;color:var(--sub)}
+#toast{position:absolute;z-index:6;left:50%;width:max-content;max-width:90%;bottom:clamp(44px,6cqw,96px);transform:translateX(-50%);background:#242126f7;box-shadow:0 5px 16px #0006;padding:10px 16px;border:1px solid #ffffff20;border-radius:9px;text-align:center;line-height:1.4;pointer-events:none}
+[hidden]{display:none!important}
+nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:12px 0 0;align-items:center;font-size:12px;color:var(--foreground,#888)}
+nav button{padding:5px 9px;border-radius:6px;background:var(--secondary,#8881);border:1px solid var(--border,#8883)}
+nav button:hover{background:var(--accent,#8882)}
+nav span{color:var(--muted-foreground,#888);margin-right:4px}
+nav svg{width:14px;height:14px}
+@container(max-width:850px){
+  #work{grid-template-columns:19% 1fr}
+  .bar{height:44px}
+  .tools button{padding:.52em;gap:5px}
+  .divider{margin:0 2px}
+  .facts{gap:.78em}
+  .tile .row{font-size:.96em}
+  #rail{gap:1.36cqw}
+  .tile{gap:.85cqw}
+  #search{width:34%}
+  #stage{padding:0 1.8cqw}
+  .traffic{gap:5px}
+  .traffic i{height:9px;width:9px}
+  .hint{font-size:.92em}
+}
+@container(max-width:675px){
+  .tools .extra,.traffic,.hint,.facts .fps,#search .prompt,#search kbd,.tile .grow{display:none}
+  #search{min-width:0;position:static;margin-left:auto;transform:none;width:auto;border:0;background:none}
+  header{padding:0 14px}
+  #work{display:flex;flex-direction:column-reverse}
+  #stage{padding:0 12px}
+  #rail{grid-template-columns:repeat(4,1fr);gap:9px}
+  aside{border-right:0;border-top:1px solid var(--line);padding:12px}
+  aside .bar{display:none}
+  .tile .row{gap:4px;justify-content:flex-start;font-size:11px}
+  .tile{gap:7px}
+  .tools button{padding:.45em}
+  .tools svg{width:16px;height:16px}
+  .tools .chev,.tools .divider,.facts .wave svg{display:none}
+  #foot{padding:11px 0}
+  #wall{grid-template-columns:1fr 1fr;gap:11px;padding:12px}
+  #shade{padding:9px}
+  .sheet{width:100%}
+  .sheet .head,.sheet .tail{padding:9px 12px}
+  .sheet .body{padding:12px;gap:9px}
+  .option{padding:9px}
+  .option span.grow{font-size:10px}
+  nav{font-size:11px;gap:4px}
+  nav span{display:none}
+  #search{padding:0 4px}
+  .facts{gap:6px}
+  .tile .row svg{height:12px;width:12px}
+  .bar{height:39px}
+  #foot{min-height:44px;padding:6px 0}
+  #wall .tile .row{font-size:11px}
+  .option{white-space:normal}
+}
+@container(max-width:365px){
+  .facts .wave,.facts .divider{display:none}
+  .brand svg{width:1.28em}
+  .tile .row{font-size:10px}
+  header{padding:0 9px}
+  .tools button{padding:.32em}
+  #work.solo #foot{padding:8px 12px}
+  #work.solo .exitLabel{display:none}
+  #wall{gap:8px}
+}
+</style>
+<main>
+<section id="window" aria-label="Lifeline simulated sessions">
+<header>
+<div class="brand"><div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+<svg viewBox="0 0 34 28" aria-hidden="true"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff7584"/><stop offset="1" stop-color="#fa233e"/></linearGradient></defs>
+<path fill="url(#a)" d="M1 18h5C12 18 13 3 19 3h4c-6 0-7 19-16 19H1z"/>
+<path fill="#ba122d" d="M19 3h4c-4 0 0 18-6 22h-3c5-3 1-20 5-22Z"/>
+<path fill="#ff465b" d="M14 25c7 0 8-14 15-14h4v4h-4c-5 0-6 10-12 10z"/></svg>Lifeline</div>
+<button id="search" data-act="commands"></button>
+<div class="row"><div class="segments" id="views"></div><span class="divider"></span><button class="ico" id="add" data-act="add" title="Add a Comet" aria-label="Add a Comet"></button></div>
+</header>
+<div id="work">
+<aside><div class="bar">Sessions<button class="ico" id="manage" data-act="machines" aria-label="Manage sessions" title="Manage sessions"></button></div><div id="rail"></div></aside>
+<div id="stage">
+<div class="bar"><h1 id="name"></h1><div class="tools" id="tools"></div></div>
+<button id="remote" data-act="capture" aria-label="Toggle keyboard capture"></button>
+<div class="bar" id="foot"></div>
+</div></div>
+<div id="wall" hidden></div>
+<div id="toast" role="status" hidden></div>
+<div id="shade" hidden><div class="sheet" role="dialog" aria-modal="true" aria-label="Lifeline actions" id="sheet"></div></div>
+</section>
+<nav aria-label="Try this design"><span>Interactive sketch</span><button data-act="cycle" id="cycle">Switch view</button><button data-act="find">Find Secure Boot</button><button data-act="teach" id="example">Watch installer</button><button data-act="signal" id="signal">Drop signal</button><button data-act="reset">Reset</button></nav>
+</main>
+<style>
+.mac{background-position:center;background-size:cover;color:white;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;text-align:center;text-shadow:0 1px 5px #0001}
+.mac .sys{display:flex;justify-content:flex-end;align-items:center;gap:1cqw;padding:1.1cqw 1.65cqw;font-size:1.15cqw;font-weight:600}
+.mac svg{width:1.6cqw;height:1.6cqw;stroke-width:1.8}
+.mac .sys .battery{width:2.4cqw}
+.mac .date{margin-top:3.3cqw;font-weight:500;letter-spacing:-.08cqw;font-size:2.25cqw;color:#ffefe6}
+.mac .time{font-size:11.2cqw;letter-spacing:-.58cqw;line-height:1;font-weight:560;color:#fff4ea}
+.mac .unlock{position:absolute;bottom:2.3cqw;width:100%;display:grid;justify-items:center;gap:.45cqw;font-size:1.3cqw;font-weight:550;letter-spacing:-.02cqw}
+.mac .avatar{width:4.7cqw;height:4.7cqw;border:1px solid #fff4;border-radius:50%;background:linear-gradient(140deg,#fbd7b8,#c26f4c 39%,#703646 75%,#c47d68);display:grid;place-items:center;box-shadow:0 2px 6px #0003}
+.avatar svg{width:65%;height:65%;stroke-width:1.5}
+.mac .unlock small{font-weight:420;color:#fff9;font-size:1.05cqw}
+.screen .tty{position:absolute;inset:0;text-align:left;background:#0d1016;color:#e5e6f0;font:1.55cqw/1.37 Menlo,monospace;padding:1.8cqw;white-space:pre}
+.tty b{color:#8dd9bc}.tty i{font-style:normal;color:#81bbf5}
+.tty span{color:#a7adbc}.tty em{font-style:normal;color:#dfb077}
+.bios{display:flex;flex-direction:column;text-align:left;position:absolute;inset:0;background:#c9cbd0;color:#122370;white-space:pre;font:bold 1.77cqw/1.38 Menlo,monospace}
+.bios .nav{background:#193dab;color:white;padding:0 3cqw}
+.bios .nav b{display:inline-block;background:#c9cbd0;color:#173080;padding:0 1cqw}
+.bios .title{background:#1b3aa9;text-align:center;color:#fff;padding:.35cqw}
+.bios .pane{display:grid;grid-template-columns:68% 32%;border:.23cqw solid #23253a;flex:1;margin:1cqw}
+.bios .pane>div{padding:1cqw}
+.bios .help{border-left:.21cqw solid #23253a;color:#202036;display:flex;flex-direction:column;justify-content:space-between}
+.bios .help span{border-top:.23cqw solid #23253a;padding-top:1cqw}
+.bios .hi{color:white;background:#193dab;display:block;padding-left:1cqw}
+.setup{position:absolute;inset:0;background:linear-gradient(130deg,#50243e,#25122d);text-align:left;color:#f8f6f7;font:1.45cqw/1.4 Menlo,monospace;white-space:pre}
+.setup .top{background:#b14620;color:white;padding:.7cqw 2cqw}
+.setup .log{padding:2cqw 4cqw}
+.setup .progress{background:#ffffff24;height:.7cqw;margin:0 4cqw}
+.setup .progress:before{content:'';display:block;height:100%;background:#ff7746;width:68%}
+.setup.done .progress:before{width:100%;background:#84d890}
+.setup .choice{background:#e2dee7;color:#25122d;padding:.28cqw 1cqw}
+.setup b{color:#aadca0}
+</style>
+<script>
+const $=id=>document.getElementById(id)
+// Original alpine wallpaper for the simulated login screen.
+function mountains(){
+ const c=document.createElement('canvas'), w=c.width=1440,h=c.height=810
+ const ctx=c.getContext('2d'), raw=ctx.createImageData(w,h), data=raw.data
+ let s=19
+ const rand=()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296)
+ const t=Float32Array.from({length:65536},rand)
+ const mix=(a,b,f)=>a+(b-a)*f, clamp=x=>Math.max(0,Math.min(x,1))
+ function noise(x,y){
+   const X=Math.floor(x),Y=Math.floor(y),i=(X+256*Y)&65535
+   let f=x-X,g=y-Y;f*=f*(3-2*f);g*=g*(3-2*g)
+   return mix(mix(t[i],t[(i+1)&65535],f),mix(t[(i+256)&65535],t[(i+257)&65535],f),g)
+ }
+ for(let y=0;y<h*.8;y++)for(let x=0;x<w;x++){
+   const u=x/w,v=y/h,i=4*(y*w+x)
+   let cloud=0
+   for(let j=1;j<=16;j*=2)cloud+=(noise(u*6*j,(v+u*.026)*50*j)-.5)/j
+   const f=clamp(.05+v*1.52+u*.18+cloud*.065),lit=Math.exp(-((u-.69)**2*6+(v-.55)**2*9))
+   data[i]=137+133*f+lit*38;data[i+1]=20+63*f+lit*89;data[i+2]=41+33*f+lit*60;data[i+3]=255
+ }
+ // Irregular ridges, with sharply lit faces and atmospheric separation.
+ function ridge(points,seed,base,light,mist,amp){
+   const heights=new Float32Array(w)
+   for(let x=0,j=0;x<w;x++){
+     const u=x/w
+     while(points[j+1][0]<u)j++
+     const a=points[j],b=points[j+1]
+     let v=mix(a[1],b[1],(u-a[0])/(b[0]-a[0]))
+     for(let k=1;k<=64;k*=2)v+=(noise(u*24*k,seed+k)-.5)*amp/Math.pow(k,.85)
+     heights[x]=h*v
+   }
+   for(let x=0;x<w;x++){
+     let top=heights[x]
+     for(let y=Math.max(0,Math.floor(top));y<h;y++){
+       const i=(y*w+x)*4,d=(y-top)/h,u=x/w,v=y/h
+       const haze=clamp(d*3.1)*(1.2-Math.abs(u-.63))
+       const dark=clamp(1.02-d*4.4)
+       let shine=0
+       if(dark>0&&amp>.025){
+         let xx=x*.021-y*.008+noise(x*.012,y*.01)*.8+noise(x*.053,y*.045)*.25,yy=y*.009+seed+noise(x*.015,y*.034)*.6
+         const q=noise(xx,yy)+.46*noise(xx*2.7,yy*3)+.25*noise(xx*8,y*.07)+.23*rand()
+         const sx=Math.max(2,Math.min(w-3,Math.floor(x-d*345+q*27+noise(x*.032,y*.032)*6)))
+         const slope=(heights[sx+2]-heights[sx-2])*.17
+         shine=clamp(.2+slope*.38+(q-1)*1.65-d*2.9)*dark
+       }
+       for(let ch=0;ch<3;ch++)data[i+ch]=base[ch]+light[ch]*shine+mist[ch]*haze
+       data[i+3]=255
+     }
+   }
+ }
+ ridge([[0,.39],[.2,.43],[.37,.54],[.52,.47],[.62,.52],[.82,.38],[.9,.45],[1,.34]],7,[193,74,70],[45,39,26],[88,70,44],.05)
+ ridge([[0,.34],[.11,.42],[.17,.38],[.27,.53],[.31,.5],[.45,.59],[.51,.56],[.6,.64],[.83,.48],[1,.42]],21,[147,39,52],[97,62,38],[110,56,35],.063)
+ ridge([[0,.5],[.12,.54],[.28,.6],[.39,.68],[.53,.61],[.64,.52],[.68,.56],[.79,.4],[.85,.45],[.945,.29],[1,.37]],53,[92,19,37],[128,61,44],[121,48,30],.073)
+ ridge([[0,.39],[.08,.46],[.13,.45],[.23,.57],[.28,.56],[.38,.68],[.54,.76],[.64,.72],[.9,.59],[1,.51]],107,[55,12,30],[99,29,25],[95,30,22],.05)
+ ridge([[0,.54],[.24,.7],[.37,.82],[.52,.77],[.6,.73],[.72,.66],[.82,.59],[.89,.56],[1,.43]],143,[35,10,26],[38,16,19],[60,15,12],.039)
+ ridge([[0,.64],[.14,.72],[.29,.82],[.55,.93],[.71,.89],[.89,.75],[1,.69]],176,[21,9,20],[19,7,10],[13,3,7],.023)
+ for(let i=0;i<data.length;i+=4){const g=(rand()+rand()-1)*8;data[i]+=g;data[i+1]+=g;data[i+2]+=g}
+ ctx.putImageData(raw,0,0)
+ return c.toDataURL('image/jpeg',.92)
+}
+const wallpaper=mountains()
+const paths={
+  focus:'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18',
+  wall:'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
+  plus:'M12 5v14M5 12h14', close:'M6 6l12 12M6 18 18 6',chev:'M5 9l7 7 7-7',
+  more:'M5 12h.2M12 12h.2M19 12h.2',
+  keys:'M2 7q0-2 2-2h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8',
+  shot:'M3 8a1 1 0 0 1 1-1h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  paste:'M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3M15 5h1a2 2 0 0 1 2 2v1M8 3h7v4H8zM21 12H10m3-3-3 3 3 3',
+  iso:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 11a6 6 0 0 1 5-5m2 12a6 6 0 0 0 5-5',
+  expand:'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5',
+  display:'M3 4h18v13H3zM8 21h8M12 17v4',
+  eye:'M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  watch:'M18 9a6 6 0 1 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20q2 3 4 0',
+  wifi:'M2 8q10-8 20 0M5 12q7-6 14 0M8 16q4-4 8 0M12 19h.1',
+  user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-8 8-8t8 8',
+  check:'M5 12l5 5L20 6',find:'M8 3H4v4M16 3h4v4M4 17v4h4m12-4v4h-4M7 10h10M7 14h6',
+  arrow:'M4 12h16m-7-7 7 7-7 7'
+}
+function icon(n){return '<svg class="'+n+'" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[n]+'" '+(n==='more'?'style="stroke-width:3"':'')+'/></svg>'}
+const hosts=[
+ {name:'atlas',state:'Login',size:'2560 × 1440',ms:8,fps:60},
+ {name:'forge',state:'Terminal',size:'1920 × 1080',ms:12,fps:60},
+ {name:'orion',state:'UEFI setup',size:'1920 × 1080',ms:5,fps:30},
+ {name:'delta',state:'Installing',size:'1280 × 720',ms:21,fps:30}
+]
+function screen(i){
+ if(i===0)return `<div class="screen mac" style="background-image:url(${wallpaper})"><div class="sys">US ${icon('wifi')}<svg class="battery" viewBox="0 0 28 16"><rect x="1" y="2" width="22" height="12" rx="3"/><path d="M26 6v4"/><rect x="3" y="4" width="17" height="8" fill="white" rx="1" stroke="none"/></svg></div><div class="date">Friday, 1 January</div><div class="time">09:41</div><div class="unlock"><div class="avatar">${icon('user')}</div>Markus<small>Enter Password</small></div></div>`
+ if(i===1)return `<div class="screen"><div class="tty"><b>ops@forge</b><span> ~ </span>$ fastfetch
+
+<i>       ▟█▙    ▜█▙  ▟█▛         </i><b>ops</b>@<b>forge</b>
+<i>        ▜█▙    ▜███▛          </i> -----------------------------
+<i>    ▟█████████████▛   ▟▙      </i> <i>OS</i>          NixOS 26.11
+<i>   ▟█████████████▛   ▟██▙     </i> <i>Host</i>        GMKtec M5 Ultra
+<i>        ▄▄    ▜█▙   ▟█▛▜█▙    </i> <i>Kernel</i>      Linux 6.18.6
+<i>       ▟█▛     ▜█▙ ▟█▛  ▜█▙   </i> <i>Uptime</i>      18 days, 5 hours
+<i>      ▟█▛       ▜███▛    ▜█▙  </i> <i>Packages</i>    1296 (nix-system)
+<i> ▟█████▛         ▜█▛  ▟█████▛ </i> <i>Shell</i>       bash 5.3
+<i>  ▜█▛▜█▙         ▟█▙   ▜█▛    </i> <i>Terminal</i>    /dev/tty1
+<i>  ▜█▙ ▜█▙       ▟███▙ ▟█▛     </i> <i>CPU</i>         AMD Ryzen 7
+<i>   ▜█▙ ▜█▙     ▟█▛ ▜███▛      </i> <i>GPU</i>         Radeon Graphics
+<i>    ▜█▙ ▀▀    ▟█▛             </i> <i>Memory</i>      7.3 GiB / 32 GiB
+<i>     ▜█▙   ▟█████████████▛    </i> <i>Disk</i>        402 GiB / 1 TiB
+<i>      ▜▛  ▟█████████████▛     </i>
+<i>         ▟███▙    ▜█▙         </i> <span>███</span><em>███</em><b>███</b><i>███</i>███
+<i>        ▟█▛ ▜█▙    ▜█▙        </i>
+
+<b>ops@forge</b><span> ~ </span>$ <b>█</b></div></div>`
+ if(i===2)return bios()
+ return `<div class="screen"><div class="setup ${finished?'done':''}"><div class="top">  Ubuntu Server 24.04.3 LTS                       [ Help ]</div><div class="log">${finished?'Installation complete!':'Installing system'}
+
+<b>  ✓</b> configuring storage
+<b>  ✓</b> extracting filesystem
+<b>  ✓</b> configuring installed system
+<b>  ✓</b> installing kernel
+<b>  ✓</b> installing bootloader
+${finished?'<b>  ✓</b> installed security updates':'  • downloading and installing security updates'}
+
+    Get:1  noble-security/main  openssl  amd64
+    Get:2  noble-security/main  systemd  amd64
+    Get:3  noble-updates/main   git      amd64
+    Get:4  noble-updates/main   curl     amd64
+
+  Progress                                                 ${finished?'100':' 68'}%</div><div class="progress"></div><center>
+
+[ View full log ]${finished?'\n\n<span class="choice">[ Reboot Now ]</span>':''}</center></div></div>`
+}
+let found=false
+function bios(){return `<div class="screen"><div class="bios"><div class="title">Aptio Setup Utility - Copyright (C) American Megatrends</div><div class="nav">${found?' Main   Advanced   <b>Security</b>   Boot   Save &amp; Exit':'<b>Main</b>   Advanced   Security   Boot   Save &amp; Exit'}</div><div class="pane"><div>${found?`Secure Boot
+
+System Mode                User
+Platform Key               Enrolled
+
+<span class="hi">Secure Boot              [Disabled]</span> Secure Boot Mode          [Standard]
+
+  ▸ Key Management`:`BIOS Information
+BIOS Vendor             American Megatrends
+Core Version            5.27
+Project Version         2.01
+Access Level            Administrator
+
+Processor Information
+Processor Type          AMD Ryzen 7
+Total Memory            32768 MB
+
+<span class="hi">System Time             [09:41:00]</span> System Date             [Fri 01/01/2027]`}</div><div class="help">${found?'Secure Boot can\nbe enabled when\nplatform is in\nUser Mode.':'Set the Time. Use\nTab to switch\nbetween elements.'}<span>← →  Select Screen
+↑ ↓  Select Item
+Enter  Select
++/-  Change Opt.
+F1   General Help
+F9   Defaults
+F10  Save &amp; Exit
+ESC  Exit</span></div></div><div class="title">Version 2.22.1288. Copyright (C) American Megatrends</div></div></div>`}
+let active=0,held=true,wall=false,wide=false,watch=false,finished=false,lost=-1,mode='Fit',toastTimer,dialog='',lastFocus
+function btn(action,glyph,title,label='',pressed=null){
+ return `<button data-act="${action}" title="${title}" aria-label="${title}"${pressed===null?'':' aria-pressed="'+pressed+'"'}>${icon(glyph)}${label}</button>`
+}
+function tile(h,i){
+ let control=i===active&&held
+ if(i===lost)return `<button class="tile off" data-act="go${i}" aria-label="${h.name} has no signal">${screen(i).replace('class="screen','class="screen last')}<div class="row"><i class="dot lost"></i>${h.name}<span class="grow">No HDMI</span></div></button>`
+ return `<button class="tile ${i===active?'selected':''} ${control?'held':''}" data-act="go${i}" aria-label="View ${h.name}">
+ ${screen(i)}<div class="row">${control?icon('keys'):'<i class="dot '+(i===3&&!finished?'wait':'')+'"></i>'}${h.name}${watch&&i===3?icon('watch'):''}<span class="grow">${wall?h.state+' · '+h.ms+' ms':'⌘'+(i+1)}</span></div></button>`
+}
+function render(){
+ const h=hosts[active]
+ $('views').innerHTML=btn('focus','focus','Focus','',!wall)+btn('wall','wall','Overview','',wall)
+ $('cycle').textContent=wall?'Focus '+h.name:'Show all four'
+ $('signal').textContent=lost===-1?'Drop signal':'Restore '+hosts[lost].name
+ $('signal').title=lost===-1?'Simulate HDMI loss on '+h.name:'Restore video without taking control'
+ $('example').textContent=watch?'Finish install':finished?'Watch again':'Watch installer'
+ $('example').dataset.act=watch?'match':'teach'
+ hosts[3].state=finished?'Reboot ready':watch?'Watching':'Installing'
+ $('work').hidden=wall;$('wall').hidden=!wall
+ if(wall){$('rail').replaceChildren();$('remote').replaceChildren();$('wall').innerHTML=hosts.map(tile).join('');return}
+ $('wall').replaceChildren()
+ $('work').classList.toggle('solo',wide)
+ $('rail').innerHTML=hosts.map(tile).join('')
+ $('name').textContent=h.name
+ $('remote').innerHTML=screen(active)
+ $('remote').classList.toggle('held',held)
+ $('remote').classList.toggle('zoom',mode==='1:1')
+ $('remote').title=held?'Release control of '+h.name:'Take control of '+h.name
+ $('remote').disabled=active===lost
+ $('tools').innerHTML=btn('paste','paste','Type clipboard text','<span class="extra">Paste</span>')+
+ btn('keys','keys','Keyboard shortcuts','<span class="extra">Keys</span>'+icon('chev'))+
+ btn('shot','shot','Capture source frame','<span class="extra">Capture</span>')+
+ '<span class="divider"></span>'+btn('media','iso','Virtual media')+btn('monitor','watch','Watch for a screen')+btn('expand','expand','Toggle distraction-free view')
+ $('foot').innerHTML=`<div class="row"><button id="control" data-act="capture" class="${held?'held':''}">${icon(held?'keys':'eye')}${held?'Controlling '+h.name:'Take control'}</button>
+ <span class="hint">${held?'<kbd>Right ⌘</kbd> release':'<kbd>↵</kbd> to type'}</span></div>
+ <div class="facts"><span class="wave"><svg viewBox="0 0 42 14"><path d="M1 9h6l2-3 3 2 4-6 4 10 3-5 3 2h3l3-4 3 3h6"/></svg>${h.ms} ms</span><span class="fps">${h.fps} fps</span><span class="divider"></span><button data-act="display" title="Scaling and display modes">${h.size}${icon('chev')}</button></div>`
+ if(active===lost){
+   $('remote').querySelector('.screen').classList.add('last')
+   $('remote').insertAdjacentHTML('beforeend','<div class="lostLabel">No HDMI signal<small>Last frame at 09:41:08 · Input released</small></div>')
+   $('remote').title='Last known frame'
+   $('remote').classList.remove('zoom')
+   $('tools').querySelectorAll('[data-act="keys"],[data-act="paste"],[data-act="media"]').forEach(b=>b.disabled=true)
+   $('foot').innerHTML='<div class="row"><i class="dot wait"></i>Comet connected · No video</div><button class="ghost" data-act="shot">Save last frame</button>'
+ }
+ if(wide)$('foot').insertAdjacentHTML('beforeend',btn('expand','focus','Exit full screen','<span class="exitLabel">Exit full screen</span>'))
+}
+$('search').innerHTML=icon('search')+'<span class="prompt">Search or run a command</span><kbd>⌘ K</kbd>'
+$('add').innerHTML=icon('plus');$('manage').innerHTML=icon('more')
+render()
+function note(text){
+ clearTimeout(toastTimer)
+ $('toast').textContent=text;$('toast').hidden=false
+ toastTimer=setTimeout(()=>$('toast').hidden=true,3200)
+}
+function closeSheet(){
+ $('shade').hidden=true;dialog=''
+ if(lastFocus?.isConnected)lastFocus.focus({preventScroll:true})
+}
+function openSheet(title,body,act='',label='',foot='Simulation only'){
+ if(!dialog)lastFocus=document.activeElement
+ dialog=title||'palette'
+ $('toast').hidden=true
+ $('shade').hidden=false
+ $('sheet').innerHTML=`<div class="head">${title?'<h2>'+title+'</h2>':icon('search')+'<input id="query" placeholder="Find a machine or action…" autocomplete="off" aria-label="Search commands">'}<button class="ico" data-act="close" aria-label="Close">${icon('close')}</button></div>${body}
+ <div class="tail"><span>${foot}</span>${act?'<button class="primary" data-act="'+act+'">'+label+'</button>':'<button data-act="close">Close <kbd>esc</kbd></button>'}</div>`
+ $('sheet').scrollTop=0
+ ;($('query')||$('sheet').querySelector('.ico')).focus({preventScroll:true})
+}
+function opts(items){
+ return '<div class="opts">'+items.map(([a,g,t,b])=>`<button class="option" data-act="${a}">${icon(g)}${t}<span class="grow">${b||''}</span></button>`).join('')+'</div>'
+}
+function info(title,text,action,label,foot){
+ openSheet(title,'<div class="body">'+text+'</div>',action,label,foot)
+}
+const sessions=()=>hosts.map((h,i)=>['go'+i,'display',h.name,h.state+' · ⌘'+(i+1)])
+function palette(){
+ const commands=[
+  ['find','find','Find Secure Boot on orion','BIOS'],
+  ['teach','watch','Watch the installer on delta','Notify me'],
+  ['wall','wall','Show all four machines','⌘0'],
+  ...sessions(),
+  ['shot','shot','Capture '+hosts[active].name,'⌃⌘S'],
+  ['paste','paste','Type clipboard on '+hosts[active].name,'⌃⌘V'],
+  ['cad','keys','Send Ctrl+Alt+Delete to '+hosts[active].name,'⌃⌘⌫'],
+  ['display','display','Resolution and scaling',''],
+  ['media','iso','Virtual media',''],
+  ['add','plus','Add a Comet','']
+ ]
+ openSheet('','<div id="results"></div>','','','↑ ↓ select · Return opens a preview')
+ let pos=0
+ function matches(){
+  const q=$('query').value.toLowerCase().trim().split(/\s+/)
+  const list=commands.filter(row=>q.every(word=>row.join(' ').toLowerCase().includes(word)))
+  pos=Math.max(0,Math.min(list.length-1,pos))
+  $('results').innerHTML=list.length?opts(list.slice(Math.max(pos-4,0),Math.max(pos+1,5))):'<div class="body">No matching machines or actions.</div>'
+  $('results').querySelectorAll('button')[Math.min(4,pos)]?.classList.add('mark')
+ }
+ $('query').oninput=()=>{pos=0;matches()}
+ $('query').onkeydown=e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pos+=e.key==='ArrowDown'?1:-1;matches()}
+  if(e.key==='Enter'){e.preventDefault();e.stopPropagation();$('results').querySelector('.mark')?.click()}
+ }
+ matches()
+}
+function selectHost(i){
+ active=i;held=false;wide=false;wall=false;mode='Fit';render()
+}
+function act(a){
+ const h=hosts[active],host=h.name
+ if(a==='close'){closeSheet();return}
+ if(dialog&&['cycle','signal','teach','match','find','reset'].includes(a))closeSheet()
+ if(!dialog||a==='reset')$('toast').hidden=true
+ if(/^go[0-3]$/.test(a)){closeSheet();selectHost(Number(a.slice(2)));return}
+ if((active===lost&&['capture','paste','cad','keys','media'].includes(a))||
+    (a==='find'&&lost===2)||(['match','teach'].includes(a)&&lost===3)){
+   closeSheet();note('Restore video on '+hosts[lost].name+' first');return
+ }
+ switch(a){
+ case 'commands':palette();return
+ case 'machines':openSheet('Sessions',opts(sessions()),'add','Add a Comet','4 connected');return
+ case 'add':info('Connect a Comet','<p>Enter a local address, verify the device certificate and save credentials in macOS Keychain.</p><div class="code">kvm.local</div><small>Pairing is unavailable in this offline sketch.</small>');return
+ case 'reset':closeSheet();found=watch=finished=wide=wall=false;active=0;held=true;mode='Fit';lost=-1;break
+ case 'signal':
+   closeSheet()
+   if(lost===-1){lost=active;held=false;if(active===3)watch=false}
+   else{note('Video restored on '+hosts[lost].name+' · view only');lost=-1}
+   break
+ case 'cycle':case 'wall':case 'focus':closeSheet();wide=false;wall=a==='cycle'?!wall:a==='wall';held=false;break
+ case 'expand':wide=!wide;break
+ case 'capture':held=!held;break
+ case 'keys':openSheet('Keys · '+host,opts([
+   ['cad','keys','Send Ctrl+Alt+Delete','⌃⌘⌫'],['boot','keys','Boot menu','F12'],['setup','keys','Firmware setup','Delete'],['release','keys','Release all keys','Right ⌘']
+ ]),'','','Remote shortcuts');return
+ case 'cad':info('Send Ctrl+Alt+Delete to '+host+'?','<p>The remote system decides what this does. It may show a security screen or immediately restart.</p>','chord','Send keys');return
+ case 'chord':case 'setup':case 'boot':
+   closeSheet();note('Simulated '+({chord:'Ctrl+Alt+Delete',setup:'Delete',boot:'F12'})[a]+' on '+host);return
+ case 'release':closeSheet();held=false;break
+ case 'paste':info('Type clipboard on '+host,'<p>The KVM will type the text using the US keyboard layout. The final line break has been removed.</p><div class="code">uname -a</div>','typed','Type 8 characters','Sample text · no clipboard access');return
+ case 'typed':closeSheet();note('Simulated typing on '+host+' · Enter withheld');return
+ case 'shot':info((active===lost?'Last frame · 09:41:08 · ':'Capture · ')+host,screen(active),'saved','Save PNG',h.size+' · source frame');return
+ case 'saved':closeSheet();note('Simulated save · '+host+'-094100.png');return
+ case 'display':openSheet('Display · '+host,opts([
+   ['fit',mode==='Fit'?'check':'display','Fit to window','Local'],
+   ['pixel',mode==='1:1'?'check':'display','Actual size','1:1'],
+   ['edid','display','Advertised resolution','EDID presets'],
+   ['quality','display','Stream quality','Automatic']
+ ]),'','','Incoming signal · '+h.size);return
+ case 'fit':case 'pixel':
+   closeSheet();mode=a==='fit'?'Fit':'1:1';note(mode==='Fit'?'Fit to window':'Actual size · cropped to center');break
+ case 'quality':info('Stream quality','<p>Use the best quality available for '+host+'. Lower the preview rate on the other machines first.</p>','close','Automatic');return
+ case 'edid':openSheet('Advertised resolution · '+host,opts([
+   ['defaultMode','check','Use device default','Recommended'],['fhd','display','1920 × 1080','60 Hz'],['hd','display','1280 × 720','60 Hz']
+ ]),'','','Example presets · firmware dependent');return
+ case 'defaultMode':case 'fhd':case 'hd':
+   info('Change display on '+host+'?','<div class="code">'+({defaultMode:'Device default',fhd:'1920 × 1080 · 60 Hz',hd:'1280 × 720 · 60 Hz'})[a]+'</div><p>The Comet advertises this mode. The computer chooses its output. Video may drop and the computer may need a restart.</p>','modeSet','Apply preset');return
+ case 'modeSet':closeSheet();held=false;note('Simulated mode change · waiting for a fresh signal');break
+ case 'media':info('Virtual media · '+host,'<p>Attach an image already on the Comet as a read-only USB optical drive.</p><div class="code">rescue.iso</div>','mounted','Mount image');return
+ case 'mounted':closeSheet();note('Simulated mount on '+host+' · rescue.iso');return
+ case 'monitor':
+  if(active===3){act('teach');return}
+  openSheet('Watch '+host,opts([['notify','watch','When the picture changes'],['notify','display','When HDMI returns'],['teach','find','Watch the installer on delta','Example']]),'','','Observe only');return
+ case 'notify':closeSheet();note('Preview · '+host+' will notify you without sending keys');return
+ case 'find':
+   selectHost(2)
+   if(found){info('Secure Boot is disabled','<p>Read from the highlighted row on orion. No setting has been changed.</p>','close','View screen','Simulated result');return}
+   info('Find Secure Boot on orion','<p>Aptio is on the Main tab. Lifeline will open Security and find Secure Boot, checking the screen after each key.</p><div class="code">Main   ›   Security   ›   Secure Boot</div><p>Stop if a screen differs. Leave the setting unchanged.</p>','route','Show route','Local model · simulated BIOS');return
+ case 'route':
+   closeSheet();found=true
+   note('Secure Boot is disabled · 4 keys verified · no settings changed');break
+ case 'teach':
+   if(watch){
+     info('Watching delta','<p>Looking for “Reboot Now” in two consecutive readings. Lifeline will notify you and leave the machine alone.</p>','match','Finish install','Simulate a match');return
+   }
+   finished=false
+   selectHost(3)
+   info('Watch the installer on delta','<p>Read only the action buttons below the progress bar. Notify me when “Reboot Now” appears on two fresh frames.</p><div class="code">[ View full log ]\n\n<span style="color:#e7bc83;border:1px dashed;padding:3px">[ Reboot Now ]</span>   waiting for text</div><p>Switch to another machine while Lifeline watches.</p>','armed','Watch delta','Local text recognition · no keys');return
+ case 'armed':closeSheet();watch=true;wall=true;note('Watching delta · try “Finish install” below');break
+ case 'match':
+   closeSheet();watch=false;finished=true;render()
+   info('delta is ready to reboot','<p>“Reboot Now” appeared on two fresh frames. Keyboard focus has stayed with you.</p><div class="code">[ View full log ]\n[ Reboot Now ]</div>','go3','View delta','Simulated match · no keys sent');return
+ default:return
+ }
+ render()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-act]')
+ if(b)act(b.dataset.act)
+ else if(e.target===$('shade'))closeSheet()
+})
+let rightOnly=false
+document.addEventListener('keydown',e=>{
+ if(e.code==='MetaRight'){if(!e.repeat)rightOnly=true;return}
+ rightOnly=false
+ if(e.key==='Escape'){
+  if(dialog)closeSheet()
+  else if(wide)act('expand')
+  else if(held){held=false;render()}
+  return
+ }
+ if(dialog){
+   if(e.key==='Tab'){
+     const list=[...$('sheet').querySelectorAll('input,button')]
+     const i=list.indexOf(document.activeElement)
+     e.preventDefault();list[(i+(e.shiftKey?-1:1)+list.length)%list.length].focus()
+   }
+   return
+ }
+ let a=''
+ if(e.metaKey||e.ctrlKey){
+  if(e.code==='KeyK')a='commands'
+  if(/^Digit[0-4]$/.test(e.code))a=e.code==='Digit0'?'wall':'go'+(Number(e.code.slice(5))-1)
+  if(e.metaKey&&e.ctrlKey&&!wall)a=({KeyS:'shot',KeyV:'paste',Backspace:'cad',KeyF:'expand'})[e.code]||a
+ }else if(e.key==='Enter'&&!wall&&document.activeElement?.tagName!=='BUTTON')a='capture'
+ if(a){e.preventDefault();if(!e.repeat)act(a)}
+})
+document.addEventListener('keyup',e=>{
+ if(e.code==='MetaRight'&&rightOnly&&!dialog)act('release')
+ rightOnly=false
+})
+window.addEventListener('blur',()=>{rightOnly=false;if(held){held=false;render()}})
+</script>
+</html>

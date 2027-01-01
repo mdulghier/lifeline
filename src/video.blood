@@ -1,0 +1,110 @@
+namespace lifeline
+
+@repr(C)
+@derive(Copy)
+priv struct Size { w: i32, h: i32 }
+
+pub extern service Video {
+    @objc_class("AVSampleBufferDisplayLayer") fn layers() -> Obj;
+    @objc("enqueueSampleBuffer:") fn enqueue(layer: Obj, sample: Obj);
+    @objc("flush") fn flush(layer: Obj);
+    @objc("status") fn status(layer: Obj) -> i64;
+    @objc("isReadyForMoreMediaData") fn ready(layer: Obj) -> bool;
+    @objc("isReadyForDisplay") fn visible(layer: Obj) -> bool;
+    fn format(allocator: u64, count: u64, @ptr data: [u64], @ptr sizes: [u64], prefix: i32, mut result: u64) -> i32 = "CMVideoFormatDescriptionCreateFromH264ParameterSets";
+    fn dimensions(desc: Obj) -> Size = "CMVideoFormatDescriptionGetDimensions";
+    fn block(allocator: u64, memory: u64, size: u64, block_alloc: u64, source: u64, offset: u64, len: u64, flags: u32, mut result: u64) -> i32 = "CMBlockBufferCreateWithMemoryBlock";
+    fn fill(@ptr src: [u8], block: Obj, offset: u64, size: u64) -> i32 = "CMBlockBufferReplaceDataBytes";
+    fn sample(allocator: u64, data: Obj, format: Obj, count: i64, times: i64, timing: u64, sizes: i64, @ptr length: [u64], mut sample: u64) -> i32 = "CMSampleBufferCreateReady";
+    fn attachments(sample: Obj, create: bool) -> Obj = "CMSampleBufferGetSampleAttachmentsArray";
+    fn first(array: Obj, index: i64) -> Obj = "CFArrayGetValueAtIndex";
+    fn put(dict: Obj, key: Obj, value: Obj) = "CFDictionarySetValue";
+}
+
+priv struct Player {
+    layer: Obj, format: Option<Obj> = .None, sps: Vec<u8> = [], pps: Vec<u8> = [],
+    w: u64 = 0, h: u64 = 0, sync: bool = false, presented: u64 = 0,
+}
+
+priv fn player() -> Player needs { Mac, Video } {
+    Player { layer: Mac.init(Mac.alloc(Video.layers())) }
+}
+
+pub fn Player.close(p: Player) needs { Mac, Video } {
+    Video.flush(p.layer)
+    if p.format is .Some(desc) { Mac.free(desc) }
+    Mac.release(p.layer)
+}
+
+priv fn description(sps: [u8], pps: [u8]) -> Obj needs { Mac, Video } fails { Error } {
+    let a = Mac.data(0, sps)
+    let b = Mac.data(0, pps)
+    defer Mac.free(a)
+    defer Mac.free(b)
+    let ref: u64 = 0
+    if Video.format(0, 2, [Mac.data_ptr(a),Mac.data_ptr(b)], [sps.len,pps.len], 4, mut ref) != 0 {
+        fail Error { message: "Invalid H.264 parameter sets" }
+    }
+    Obj { raw: ref }
+}
+
+// Comet sends Annex B access units. Core Media expects one length-prefixed sample.
+priv fn avcc(packet: [u8], mut sps: Vec<u8>, mut pps: Vec<u8>, mut key: bool) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.with_capacity(packet.len+16)
+    let i = std.bytes.find(packet,0,packet.len,"\x00\x00\x01")
+    while i < packet.len {
+        let start = i+3
+        i = std.bytes.find(packet,start,packet.len,"\x00\x00\x01")
+        let end = i
+        while end > start && packet[end-1] == 0 { end -= 1 }
+        if end == start { continue }
+        let kind = packet[start] & 31
+        if kind == 7 { sps = packet[start..end].to_vec() }
+        else if kind == 8 { pps = packet[start..end].to_vec() }
+        else if kind == 1 || kind == 5 || kind == 6 {
+            if kind == 5 { key = true }
+            bytes.push_u32_be((end-start).to_u32())
+            bytes.push_bytes(packet[start..end])
+        }
+    }
+    bytes
+}
+
+pub fn Player.feed(mut p: Player, packet: [u8]) needs { Mac, Video } fails { Error } {
+    let key = false
+    let sps: Vec<u8> = []
+    let pps: Vec<u8> = []
+    let data = avcc(packet, mut sps, mut pps, mut key)
+    if (!sps.is_empty() && sps != p.sps) || (!pps.is_empty() && pps != p.pps) {
+        if !sps.is_empty() { p.sps = move sps }
+        if !pps.is_empty() { p.pps = move pps }
+        if p.sps.is_empty() || p.pps.is_empty() { return }
+        let desc = description(p.sps,p.pps)?
+        if p.format is .Some(old) { Video.flush(p.layer); Mac.free(old) }
+        let wh = Video.dimensions(desc)
+        p.w = wh.w.to_u64()
+        p.h = wh.h.to_u64()
+        p.format = .Some(desc)
+        p.sync = false
+    }
+    let .Some(desc) = p.format else { return }
+    if data.is_empty() { return }
+    if Video.status(p.layer) == 2 || !Video.ready(p.layer) {
+        Video.flush(p.layer)
+        p.sync = false
+    }
+    if !p.sync && !key { return }
+    let ref: u64 = 0
+    if Video.block(0,0,data.len(),0,0,0,data.len(),1,mut ref) != 0 { fail Error { message: "Video allocation failed" } }
+    let block = Obj { raw: ref }
+    defer Mac.free(block)
+    if Video.fill(data.view_of(),block,0,data.len()) != 0 ||
+        Video.sample(0,block,desc,1,0,0,1,[data.len()],mut ref) != 0 { fail Error { message: "Invalid video sample" } }
+    let sample = Obj { raw: ref }
+    defer Mac.free(sample)
+    let props = Video.first(Video.attachments(sample,true),0)
+    Video.put(props, ns("DisplayImmediately"), Mac.boolean(Mac.nums(),true))
+    Video.enqueue(p.layer,sample)
+    p.sync = true
+    p.presented += 1
+}

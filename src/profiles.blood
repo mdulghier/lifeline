@@ -1,0 +1,113 @@
+namespace lifeline
+
+@derive(std.Json)
+pub struct Machine { name: str, host: str }
+
+pub shareable extern service Vault {
+    fn find(chain: u64, sl: u32, @ptr srv: [u8], al: u32, @ptr account: [u8], mut n: u32, mut data: u64, mut item: u64) -> i32 = "SecKeychainFindGenericPassword";
+    fn add(chain: u64, sl: u32, @ptr srv: [u8], al: u32, @ptr account: [u8], n: u32, @ptr data: [u8], item: u64) -> i32 = "SecKeychainAddGenericPassword";
+    fn update(item: u64, attrs: u64, n: u32, @ptr data: [u8]) -> i32 = "SecKeychainItemModifyAttributesAndData";
+    fn clear(attrs: u64, ptr: u64) -> i32 = "SecKeychainItemFreeContent";
+}
+
+priv fn credential(host: str, save: str = "") -> str needs { Vault,Mac } fails { Error } {
+    let n: u32 = 0
+    let ptr: u64 = 0
+    let item: u64 = 0
+    let service_id = "dev.dlgh.lifeline"
+    let l = service_id.len().to_u32()
+    let h = host.len().to_u32()
+    let status = Vault.find(0,l,service_id,h,host,mut n,mut ptr,mut item)
+    if status == -25300 {
+        if save.is_empty() { fail Error { message: "No saved login for $host" } }
+        if Vault.add(0,l,service_id,h,host,save.len().to_u32(),save,0) != 0 { fail Error { message: "Cannot save login" } }
+        return ""
+    }
+    if status != 0 { fail Error { message: "Keychain error $status" } }
+    defer Mac.free(Obj { raw: item })
+    let secret = if save.is_empty() { std.text.from_utf8(bytes_at(ptr,n.to_u64())) ?? "" } else { "" }
+    let _ = Vault.clear(0,ptr)
+    if !save.is_empty() && Vault.update(item,0,save.len().to_u32(),save) != 0 { fail Error { message: "Could not update Keychain" } }
+    secret
+}
+
+priv fn app_dir() -> str needs { std.sys.Env } fails { Error } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { fail Error { message: "HOME is not set" } }
+    "$home/Library/Application Support/Lifeline"
+}
+
+priv fn profiles() -> Vec<Machine> needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let path = "${app_dir()?}/machines.json"
+    if !(std.sys.Fs.exists(path) ?? false) { return [] }
+    let list = try { std.json.decode<Vec<Machine>>(std.sys.Fs.read_text(path)?)? }
+        catch { _ => fail Error { message: "Invalid machines.json" } }
+    for m in list {
+        if !valid_host(m.host) || !safe_name(m.name,"._-") { fail Error { message: "Invalid machine name or address" } }
+    }
+    list
+}
+
+priv fn save_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
+    try {
+        let f = std.sys.AtomicFile.create(path,0o600)?
+        try { f.write_all(bytes)? } catch { std.sys.IoError { path: p,kind } => {
+            f.abort()
+            fail std.sys.IoError { path: p, kind }
+        } }
+        f.commit()?
+    } catch { _ => fail Error { message: "Cannot write $path" } }
+}
+
+priv fn save_list(list: Vec<Machine>) needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let dir = app_dir()?
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail Error { message: "Cannot create Lifeline directory" } }
+    save_file("$dir/machines.json",std.json.encode(list))?
+}
+
+priv fn remember(mut list: Vec<Machine>, m: Machine, password: str) needs { std.sys.Env,std.sys.Fs,Mac,Vault } fails { Error } {
+    validate(m,password)?
+    let updated = list.filter { item => item.name != m.name }
+    for item in updated {
+        if item.host == m.host { fail Error { message: "This address is already saved" } }
+    }
+    updated.push(m.clone())
+    let _ = credential(m.host,password)?
+    save_list(updated)?
+    list = move updated
+}
+
+priv fn validate(m: Machine,password: str) fails { Error } {
+    validate_machine(m)?
+    if password.is_empty() { fail Error { message: "Enter an admin password" } }
+}
+
+priv fn validate_machine(m: Machine) fails { Error } {
+    if !safe_name(m.name,"._-") || !valid_host(m.host) || m.name.len() > 64 {
+        fail Error { message: "Enter a short name (letters, digits, dot, dash or underscore) and hostname" }
+    }
+}
+
+priv fn resolve(list: Vec<Machine>, name: str) -> Machine fails { Error } {
+    for m in list { if m.name == name { return m.clone() } }
+    fail Error { message: "Unknown machine. Use lifeline list or lifeline add." }
+}
+priv fn password(number: str) -> str
+    needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.Malformed } {
+    if number.is_empty() {
+        if !std.sys.Stdio.is_tty(0) { fail Error { message: "use --password-fd with non-interactive input" } }
+        return std.sys.Tty.prompt_no_echo("Lifeline admin password: ", 4096)?.to_str()?
+    }
+    let raw = std.num.parse_u64(number) ?? 0
+    if raw < 3 || raw > 2147483647 { fail Error { message: "expected a private descriptor >= 3" } }
+    let fd = std.os.from_raw(raw.to_i32())
+    defer std.sys.Fs.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut bytes)? > 0 {
+        if bytes.len() > 4096 { fail Error { message: "password too long" } }
+    }
+    let text = bytes.to_str()?
+    let lines = text.lines()
+    if lines.len() != 1 || lines[0].is_empty() { fail Error { message: "expected one password line" } }
+    lines[0].clone()
+}

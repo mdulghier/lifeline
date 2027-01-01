@@ -1,0 +1,147 @@
+namespace lifeline
+
+priv struct Job { action: str, lock: str = "", expires: u64 = 0, arg: str = "", timeout: u64 = 120, samples: Vec<Example> = [] }
+priv struct Reply { text: str = "OK", jpeg: Vec<u8> = [] }
+
+priv fn run_job(s: Session,job: Job) -> Reply
+    needs { Mac,Network,Vision,std.sys.Clock,std.sys.Fs,std.os.Libc } fails { Error } {
+    if needs_control(job.action) {
+        let lock = claim(job.lock)?
+        defer std.os.close_quiet(move lock)
+        if has_word(job.action,"navigate|type|key") {
+            let state = s.status()?
+            if !state.usb || state.signal != .Some(true) { fail Error { message:"Verify HDMI and USB before sending keys" } }
+        }
+        if job.expires > 0 && now() >= job.expires { fail Error { message:"Input grant expired" } }
+        return perform(s,job)?
+    }
+    perform(s,job)?
+}
+
+priv fn perform(s: Session, job: Job) -> Reply
+    needs { Mac,Network,Vision,std.sys.Clock,std.sys.Fs } fails { Error } {
+    let arg = job.arg.clone()
+    match job.action {
+        "status" => return Reply { text: std.json.encode(s.status()?) },
+        "key" => s.change(key_path(arg)?)?,
+        "type" => s.change("hid/print?limit=0",paste_text(arg)?,"text/plain; charset=utf-8")?,
+        "mount" => s.mount(arg)?,
+        "eject" => s.change("msd/set_connected?connected=0")?,
+        "resolution" => s.mode(arg)?,
+        "capture" => {
+            let frame = s.snapshot()?
+            if arg.is_empty() { return Reply { jpeg: move frame } }
+            image_file(frame,arg)?
+            return Reply { text: arg }
+        },
+        "see" => return Reply { text: screen_text(s.snapshot()?)? },
+        "ask" => return Reply { text: guidance(s.snapshot()?,arg)? },
+        "navigate" => return Reply { text: navigate(s,arg)? },
+        _ => fail Error { message: "Unknown action" },
+    }
+    Reply {}
+}
+
+priv fn navigate(s: Session, question: str) -> str needs { Mac,Network,Vision,std.sys.Clock } fails { Error } {
+    let m = model()?
+    let e = Explorer { query: request(m,question)?, enter: false }
+    let before = identify(m,s.snapshot()?)?
+    for _ in 0..24 {
+        let step = plan_move(m,mut e,before,question)?
+        if step.key.is_empty() { return "Selected ${before.selected}. No settings changed." }
+        if !has_word(step.key,"ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Enter|Escape") || before.loader {
+            fail Error { message: "Not a safe menu move" }
+        }
+        if identify(m,s.snapshot()?)? != before { fail Error { message: "Selection changed. Stopped." } }
+        s.change(key_path(step.key)?)?
+        pause(480)
+        let after = identify(m,s.snapshot()?)?
+        if !accepts(before,step,after) { fail Error { message: "Unexpected screen after ${step.key}. Key not repeated." } }
+        before = move after
+    }
+    fail Error { message: "Navigation limit reached" }
+}
+
+priv fn standalone(m: Machine, secret: str, job: Job) -> Reply
+    needs { Mac,Network,Vision,std.sys.Clock,std.sys.Random,std.sys.Fs,std.sys.Env,std.os.Libc } fails { Error } {
+    let s = login(m.host,secret)?
+    defer s.logout()
+    let control = s.socket("ws?stream=1")?
+    defer control.close()
+    let task = job.clone()
+    if task.action == "wait" && task.arg.starts_with("@") { task.samples = examples(task.arg[1..task.arg.len()])? }
+    if task.action == "wait" {
+        if task.arg.trim().is_empty() || task.timeout > 86400 { fail Error { message: "Expected search text and timeout up to 86400 seconds" } }
+        let until = now()+1000*task.timeout
+        let hit = false
+        while now() < until {
+            control.send(1,r#"{"event_type":"ping","event":{}}"#)?
+            while control.next()? is .Some(_) {}
+            let matched = matches(screen_text(s.snapshot()?)?,task.arg,task.samples)?
+            if matched && hit { return Reply { text: "Matched on two frames" } }
+            hit = matched
+            pause(1000)
+        }
+        fail Error { message: "Watch timed out" }
+    }
+    if needs_control(task.action) { task.lock = input_path(m.host)? }
+    run_job(s,task)?
+}
+
+// A learned watch stores only user-supplied phrases. Train on both matches
+// and near misses, then require a positive margin over the closest negative.
+@derive(std.Json)
+priv struct Example { text: str, yes: bool }
+
+priv fn examples_path(name: str) -> str needs { std.sys.Env } fails { Error } {
+    if !safe_name(name,"_-") || name.len() > 64 { fail Error { message: "Use a short label name" } }
+    "${app_dir()?}/watch-$name.json"
+}
+
+priv fn examples(name: str) -> Vec<Example> needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let path = examples_path(name)?
+    if !(std.sys.Fs.exists(path) ?? false) { return [] }
+    try { std.json.decode<Vec<Example>>(std.sys.Fs.read_text(path)?)? }
+    catch { _ => fail Error { message: "Invalid watch examples" } }
+}
+
+priv fn teach(name: str, yes: bool, text: str) needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    save_examples(name,[Example { text: compact(text),yes }])?
+}
+
+priv fn teach_pair(name: str,positive: str,negative: str) needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let pair: Vec<Example> = [Example { text:compact(positive),yes:true },Example { text:compact(negative),yes:false }]
+    if !matches(positive,"@label",pair)? || matches(negative,"@label",pair)? {
+        fail Error { message:"Choose examples with more distinctive wording" }
+    }
+    save_examples(name,pair)?
+}
+
+priv fn save_examples(name: str,edits: Vec<Example>) needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let next = examples(name)?
+    for edit in edits {
+        if edit.text.len() < 4 || edit.text.len() > 256 { fail Error { message: "Choose a distinctive line of text" } }
+        next = next.filter { item => item.text != edit.text }
+        next.push(edit.clone())
+    }
+    std.sys.Fs.make_dir_all(app_dir()?) catch { _ => fail Error { message: "Cannot create Lifeline directory" } }
+    save_file(examples_path(name)?,std.json.encode(next))?
+}
+
+priv fn matches(text: str, rule: str, list: Vec<Example>) -> bool fails { Error } {
+    if !rule.starts_with("@") { return std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(rule)) }
+    if (list.filter { ex => ex.yes }).is_empty() || (list.filter { ex => !ex.yes }).is_empty() {
+        fail Error { message: "Teach at least one match and one counterexample first" }
+    }
+    let yes: f32 = 0.0
+    let no: f32 = 0.0
+    for line in text.lines() {
+        let features = grams(compact(line))
+        for ex in list {
+            let score = similarity(features,grams(ex.text))
+            if ex.yes { yes = std.f32.max(score,yes) }
+            else { no = std.f32.max(score,no) }
+        }
+    }
+    yes >= 0.78 && yes > no+0.12
+}

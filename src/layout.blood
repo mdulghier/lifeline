@@ -1,0 +1,429 @@
+namespace lifeline
+
+priv fn decode_frame(bytes: [u8]) -> image.Image fails { Error } {
+    let .Some(img) = (try image.decode(bytes, image.Caps { max_pixels: 16777216 })).ok() else {
+        fail Error { message: "invalid or oversized screenshot" }
+    }
+    img
+}
+
+@derive(Eq, std.Json)
+priv struct Screen {
+    page: str = "Unknown", selected: str = "", values: Map<str,str> = Map.new<str,str>(),
+    items: Vec<str> = [], tabs: Vec<str> = [], links: Vec<str> = [],
+    adaptive: bool = false, loader: bool = false, submenu: bool = false, firmware: str = "",
+    optical: bool = false, installer_entry: str = "",
+}
+@derive(Copy)
+priv struct Rect { x: u64, y: u64, r: u64, b: u64 }
+priv struct Label { text: str, rect: Rect, confidence: u64 }
+priv struct Row { labels: Vec<Label>, center: u64, word: str }
+// Keep the evidence for a question separate from the state used to approve
+// keypresses. Help text, clocks and hardware readings can change between frames.
+priv struct Frame {
+    screen: Screen, grid: Vec<str> = [], rows: Vec<Row> = [], width: u64 = 0, height: u64 = 0,
+    unfocused: Option<Screen> = .None,
+}
+priv fn mid(r: Rect) -> u64 { (r.y+r.b)/2 }
+priv fn height(r: Rect) -> u64 { r.b-r.y }
+priv fn distance(a: u64, b: u64) -> u64 { if a > b { a-b } else { b-a } }
+
+priv fn resized(img: image.Image, width: u64, h: u64) -> image.Image fails { Error } {
+    let .Some(out) = (try image.resample(img, width.to_u32(), h.to_u32(), .Bicubic)).ok() else {
+        fail Error { message: "could not resize screenshot" }
+    }
+    out
+}
+
+priv fn normalized(img: image.Image) -> image.Image fails { Error } {
+    let scale = std.f64.min(2.0, std.f64.min(1400.0/img.w.to_f64(), 1050.0/img.h.to_f64()))
+    resized(img, (0.5+scale*img.w.to_f64()).to_u64(), (0.5+scale*img.h.to_f64()).to_u64())?
+}
+
+priv fn crop(img: image.Image, r: Rect) -> image.Image {
+    let width = r.r-r.x
+    let pixels = Vec.with_capacity<u8>(width*height(r)*4)
+    for y in r.y..r.b {
+        let start = (y*img.w.to_u64()+r.x)*4
+        for i in start..start+width*4 { pixels.push(img.pixels[i]) }
+    }
+    image.Image { w: width.to_u32(), h: height(r).to_u32(), pixels }
+}
+
+priv fn line_text(parts: Vec<Label>) -> str { std.text.join(parts.map { l => l.text.clone() }, " ") }
+
+priv fn read_rows(img: image.Image) -> Vec<Row> needs { Mac, Vision } fails { Error } {
+    let labels = recognize(image.png_encode(img) catch { _ => fail Error { message: "Invalid frame" } },img.w.to_u64(),img.h.to_u64())?
+    labels.sort_by { a, b => mid(a.rect).cmp(mid(b.rect)) }
+    let rows: Vec<Row> = []
+    for l in move labels {
+        let y = mid(l.rect)
+        if rows.is_empty() || 2*y > 2*rows[rows.len()-1].center+height(l.rect) {
+            rows.push(Row { labels: [], center: y, word: "" })
+        }
+        let i = rows.len()-1
+        let n = rows[i].labels.len()
+        rows[i].center = (n*rows[i].center+y)/(n+1)
+        rows[i].labels.push(l)
+    }
+    for row in mut rows {
+        row.labels.sort_by { a,b => a.rect.x.cmp(b.rect.x) }
+        row.word = compact(line_text(row.labels))
+    }
+    rows
+}
+
+priv fn quantile(hist: [u64;256], total: u64, pct: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..256 {
+        count += hist[i]
+        if count*100 >= total*pct { return i }
+    }
+    255
+}
+
+priv fn background(img: image.Image, r: Rect) -> [u64;3] {
+    let hist = [[0u64;256];3]
+    for y in r.y..r.b {
+        for x in r.x..r.r {
+            let at = (y*img.w.to_u64()+x)*4
+            for c in 0..3 { hist[c][img.pixels[at+c].to_u64()] += 1 }
+        }
+    }
+    let n = height(r)*(r.r-r.x)
+    [quantile(hist[0],n,50),quantile(hist[1],n,50),quantile(hist[2],n,50)]
+}
+
+priv fn differs(img: image.Image, x: u64, y: u64, bg: [u64;3], limit: u64) -> bool {
+    let at = (y*img.w.to_u64()+x)*4
+    for c in 0..3 { if distance(img.pixels[at+c].to_u64(),bg[c]) > limit { return true } }
+    false
+}
+
+priv fn appearance(img: image.Image, parts: Vec<Label>, bg: [u64;3]) -> [f32;3] {
+    let fill: u64 = 0
+    for l in parts {
+        let panel = background(img,l.rect)
+        let d: u64 = 0
+        for c in 0..3 { let delta = distance(panel[c],bg[c]); d += delta*delta }
+        fill = std.num.max(d,fill)
+    }
+    let r = parts[0].rect
+    let white = [0u64;256]
+    let accent = [0u64;256]
+    for y in r.y..r.b {
+        for x in r.x..r.r {
+            let at = (y*img.w.to_u64()+x)*4
+            let red = img.pixels[at].to_u64()
+            let green = img.pixels[at+1].to_u64()
+            let low = std.num.min(std.num.min(red,green),img.pixels[at+2].to_u64())
+            white[low] += 1
+            accent[std.num.min(std.num.max(red,green),255-low)] += 1
+        }
+    }
+    let n = height(r)*(r.r-r.x)
+    [std.f32.sqrt(fill.to_f32()),quantile(white,n,95).to_f32(),quantile(accent,n,95).to_f32()]
+}
+
+priv fn focus(m: Model, img: image.Image, rows: Vec<Vec<Label>>, panel: [u64;3]) -> Option<u64> {
+    let colors: Vec<[f32;3]> = []
+    for parts in rows { colors.push(appearance(img,parts,panel)) }
+    let found: Option<u64> = .None
+    for i in 0..rows.len() {
+        let other: Vec<f32> = [0.0,145.0,120.0]
+        if rows.len() == 1 {
+            let low = std.num.min(panel[0],std.num.min(panel[1],panel[2]))
+            other[1] = std.f32.max(other[1],low.to_f32())
+            other[2] = std.f32.max(other[2],std.num.min(std.num.max(panel[0],panel[1]),255-low).to_f32())
+        }
+        for j in 0..rows.len() {
+            if i != j { for k in 0..3 { other[k] = std.f32.max(other[k],colors[j][k]) } }
+        }
+        for k in 0..3 { other[k] = std.f32.max(0.0,colors[i][k]-other[k])/100.0 }
+        if classify(m.focus,other,0.95) == .Some(1) {
+            if found.is_some() { return .None }
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+// A text match cannot authorize Enter. Look for an isolated, roughly
+// triangular component immediately to the left of the label.
+priv fn marker(img: image.Image, box: Rect) -> bool {
+    let h = height(box)
+    let w = std.num.min(box.x, h*135/100)
+    if w < 3 || h > 160 { return false }
+    let r = Rect { x: box.x-w, y: box.y, r: box.x, b: box.b }
+    let bg = background(img,r)
+    let mask = Vec.filled<bool>(w*h,false)
+    for i in 0..mask.len() { mask[i] = differs(img,r.x+i%w,r.y+i/w,bg,46) }
+    for i in 0..mask.len() {
+        if !mask[i] { continue }
+        let queue: Vec<u64> = [i]
+        mask[i] = false
+        let j: u64 = 0
+        let left = w
+        let right: u64 = 0
+        let bottom: u64 = 0
+        while j < queue.len() {
+            let x = queue[j]%w
+            let y = queue[j]/w
+            left = std.num.min(left,x)
+            right = std.num.max(right,x)
+            bottom = std.num.max(bottom,y)
+            for yy in std.num.max(1,y)-1..std.num.min(h,y+2) {
+                for xx in std.num.max(1,x)-1..std.num.min(w,x+2) {
+                    let k = yy*w+xx
+                    if mask[k] { mask[k] = false; queue.push(k) }
+                }
+            }
+            j += 1
+        }
+        let width = right+1-left
+        let tall = bottom+1-i/w
+        let density = queue.len()*100/(width*tall)
+        if width*100 <= 12*h || width*100 >= 75*h || tall*100 <= 23*h || density <= 20 || density >= 85 || right+1 == w { continue }
+        if tall*100 < h*94 { return true }
+        let third = std.num.max(1,width/3)
+        let a: u64 = 0
+        let b: u64 = 0
+        for p in queue { if p%w < left+third { a += 1 }; if p%w+third > right { b += 1 } }
+        if a > 2*b { return true }
+    }
+    false
+}
+
+priv fn valid_labels(items: Vec<str>) -> bool {
+    let seen = Set.new<str>()
+    for s in items { if compact(s).is_empty() || !seen.insert(compact(s)) { return false } }
+    !items.is_empty()
+}
+
+priv fn row_panel(img: image.Image, rows: Vec<Vec<Label>>) -> [u64;3] {
+    if rows.len() <= 2 {
+        let first = rows[0][0].rect
+        let last = rows[rows.len()-1][0].rect
+        return background(img,Rect { x: 0, r: img.w.to_u64(), y: std.num.max(first.y,height(first))-height(first),
+            b: std.num.min(img.h.to_u64(),last.b+height(last)) })
+    }
+    let hist = [[0u64;256];3]
+    for parts in rows {
+        let color = background(img,parts[0].rect)
+        for k in 0..3 { hist[k][color[k]] += 1 }
+    }
+    let n = rows.len()
+    [quantile(hist[0],n,50),quantile(hist[1],n,50),quantile(hist[2],n,50)]
+}
+
+priv fn loader_screen(m: Model, img: image.Image, page: str, entries: Vec<Vec<Label>>) -> Screen {
+    if entries.len() < 2 { return Screen {} }
+    let stars: Vec<u64> = []
+    let items: Vec<str> = []
+    for i in 0..entries.len() {
+        let label = line_text(entries[i])
+        if label.starts_with("*") { stars.push(i); items.push(label[1..label.len()].trim()) }
+        else { items.push(label) }
+    }
+    if !valid_labels(items) { return Screen {} }
+    let index = if stars.len() == 1 { stars[0] } else { focus(m,img,entries,row_panel(img,entries)) ?? items.len() }
+    if index == items.len() { return Screen {} }
+    Screen { page: page.clone(), selected: items[index].clone(), items, adaptive: true, loader: true }
+}
+
+priv fn tab_name(name: str) -> bool {
+    has_word(name, "main|information|config|configuration|advanced|system|security|boot|startup|restart|devices|exit|saveexit|power|overclocking|tweaker|settings|chipset|tools|tool|monitor|favorites|myfavorites|datetime|general|authentication|systemconfiguration|diagnostics|performance|aitweaker|advancedmode|support")
+}
+
+// Vision sometimes returns several monospaced BIOS tabs as one observation.
+// Split only a sequence of known tabs, leaving names like System Configuration intact.
+priv fn tab_labels(labels: Vec<Label>) -> Vec<Label> {
+    let line: Vec<Label> = []
+    for l in labels {
+        let parts = l.text.split(" ")
+        if parts.len() < 2 || tab_name(compact(l.text)) || !(parts.filter { p => !tab_name(compact(p)) }).is_empty() {
+            line.push(l.clone())
+            continue
+        }
+        let start = 0u64
+        let width = l.rect.r-l.rect.x
+        for part in parts {
+            let b = l.rect
+            b.x = l.rect.x+start*width/l.text.len()
+            b.r = l.rect.x+(start+part.len())*width/l.text.len()
+            if b.r > b.x { line.push(Label { text: part.clone(),rect:b,confidence:l.confidence }) }
+            start += part.len()+1
+        }
+    }
+    line
+}
+
+priv fn menu_label(text: str) -> str {
+    text.replace("Deu ice","Device").replace("Deuice","Device").replace("Boot 0ption","Boot Option")
+        .replace("I/0 Port","I/O Port").replace("UEFI 0S","UEFI OS").replace("0ptical Drive","Optical Drive").replace("0pticalDrive","OpticalDrive")
+}
+
+priv fn layout(m: Model, img: image.Image) -> Frame needs { Mac, Vision } fails { Error } {
+    let rows = read_rows(img)?
+    let unfocused: Option<Screen> = .None
+    let screen = menu(m,img,rows,mut unfocused)
+    Frame { screen, rows, width: img.w.to_u64(), height: img.h.to_u64(), unfocused }
+}
+
+priv fn menu(m: Model, img: image.Image, rows: Vec<Row>, mut unfocused: Option<Screen>) -> Screen {
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    let full = ""
+    let top = ""
+    for row in rows {
+        full.push(" ${row.word}")
+        if row.center*100 < h*24 { top.push(" ${row.word}") }
+    }
+    if has_any(full,"passphrase|unlockencrypteddisk") { return Screen { page: "Disk passphrase" } }
+    if full.contains("agentboxinstaller") { return Screen { page: "Agent Box Installer" } }
+    if full.contains("pairingcode") { return Screen { page: "Pairing prompt" } }
+    if full.contains("uefiinteractiveshell") { return Screen { page: "UEFI shell" } }
+    if has_any(full,"createnewpassword|areyousure|saveconfigurationandexit|confirmdeletion|pressyestoproceed|quitwithoutsaving|enterpassword|enteradministratorpassword|enteruserpassword|entercurrentpassword|enternewpassword|confirmpassword|passwordrequired|loaddefaultconfigurationnow|saveconfigurationchangesandexit") || has_word(full,"yesno") {
+        return Screen { page: "Firmware dialog" }
+    }
+    if full.contains("selectbootdevice") && has_any(top,"seabios|seab1os|seabi0s|seab10s") { return Screen { page: "SeaBIOS boot picker" } }
+    let entries: Vec<Vec<Label>> = []
+    if top.contains("gnugrub") {
+        for row in rows {
+            if row.center*100 > 8*h && row.center*100 < 78*h && row.labels[0].rect.x*100 < 19*w { entries.push(row.labels.clone()) }
+        }
+        return loader_screen(m,img,"GRUB",entries)
+    }
+    if full.contains("rebootintofirmwareinterface") {
+        for row in rows { if row.center*10 > h && row.center*10 < 9*h { entries.push(row.labels.clone()) } }
+        return loader_screen(m,img,"systemd-boot",entries)
+    }
+    if full.contains("selectbootdevice") && has_any(full,"entersetup|tomoveselection") {
+        let active = false
+        for row in rows {
+            if active && row.word.contains("tomoveselection") { break }
+            if active { entries.push(row.labels.clone()) }
+            if row.word.contains("selectbootdevice") { active = true }
+        }
+        let picker = loader_screen(m,img,"Boot picker",entries)
+        picker.optical = picker.loader && unique_optical(picker.items)
+        return picker
+    }
+    let s = Screen { page: "", adaptive: true }
+    let start: u64 = 0
+    for row in rows {
+        if row.center*100 > 24*h { break }
+        let line = tab_labels(row.labels)
+        let known: u64 = 0
+        let strip = full.contains("selectscreen") && line.len() >= 3 && line.len() <= 14 && row.center*1000 < 92*h
+            && line[line.len()-1].rect.r*100 > line[0].rect.x*100+32*w
+        for l in line {
+            if tab_name(compact(l.text)) { known += 1 }
+            if l.confidence < 820 || l.text.len() > 22 || l.text.starts_with("[") || l.text.starts_with("<") { strip = false }
+        }
+        if !strip && known < 3 { continue }
+        let tabs: Vec<Vec<Label>> = []
+        for l in line {
+            if compact(l.text).is_empty() { continue }
+            tabs.push([l.clone()])
+            s.tabs.push(l.text.clone())
+            start = std.num.max(start,l.rect.b)
+        }
+        if !valid_labels(s.tabs) { return Screen {} }
+        let .Some(idx) = focus(m,img,tabs,row_panel(img,tabs)) else { return Screen {} }
+        s.page = s.tabs[idx].clone()
+        break
+    }
+    let edk = has_any(full,"movehighlight|mouehighlight") && has_any(full,"selectentry|escexit")
+    let title = has_any(top,"aptiosetup|hptiosetup|insydeh2o|thinkpadsetup|biossetup|phoenix|uefibios|computersetup|systemsetup|setuputility|clickbios|americanmegatrends")
+    let keys = has_any(full,"selectitem|selectscreen|f10save|escexit|f1generalhelp|itemspecifichelp")
+    if !edk && !(keys && (title || !s.tabs.is_empty())) { return Screen {} }
+    if top.contains("aptiosetup") { s.firmware = "AMI Aptio" }
+    else if top.contains("thinkpadsetup") { s.firmware = "ThinkPad" }
+    else if top.contains("insydeh2o") { s.firmware = "InsydeH2O" }
+    let panel = background(img,Rect { x: 0,y: h/5,r: w*65/100,b: h*78/100 })
+    let interior: u64 = 0
+    for y in h*4/10..h*6/10 {
+        for x in w*42/100..w*58/100 { if differs(img,x,y,panel,55) { interior += 1 } }
+    }
+    if interior*100000 > w*h*1152 { return Screen { page: "Firmware dialog" } }
+    if s.page.is_empty() {
+        for row in rows {
+            for l in row.labels {
+                if mid(l.rect)*100 >= 9*h || (edk && ((l.rect.x+l.rect.r)*50 <= 28*w || (l.rect.x+l.rect.r)*50 >= 68*w)) { continue }
+                if !has_any(compact(l.text),"aptio|setuputility|biossetup|thinkpadsetup|ami|insydeh2o") { s.page = l.text.clone(); break }
+            }
+            if !s.page.is_empty() { break }
+        }
+        s.submenu = !s.page.is_empty() && has_any(full.replace("rightclick",""),"escexit|escback|escreturn")
+        if s.page.is_empty() || (top.contains("aptiosetup") && tab_name(compact(s.page))) { s.page = "Firmware setup" }
+        if has_word(compact(s.page),"devicemanager|deuicemanager") { s.page = "Device Manager" }
+    }
+    if edk && s.page == "Firmware setup" {
+        for row in rows { if compact(row.labels[0].text) == "selectlanguage" { start = row.labels[0].rect.y; break } }
+    }
+    let lines: Vec<Vec<Label>> = []
+    for row in rows {
+        let l = row.labels[0].rect
+        if mid(l) <= start || mid(l)*1000 <= 92*h || mid(l)*100 >= 82*h || l.x*100 > 26*w { continue }
+        let first = compact(row.labels[0].text)
+        if first.starts_with("pressesc") || first.starts_with("f1help") || first.starts_with("escback") || first.starts_with("f10save") { continue }
+        lines.push(row.labels.filter { a => a.rect.x*100 < 63*w })
+    }
+    let index = focus(m,img,lines,panel)
+    if index.is_none() && (s.tabs.is_empty() || !full.contains("selectscreen")) {
+        // A recognized information page can have no selectable rows. Keep
+        // the actionable screen unknown so no navigation path can use it.
+        if title && keys { unfocused = .Some(s) }
+        return Screen {}
+    }
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let first = line[0].rect
+        let end: u64 = 1
+        while end < line.len() && line[end].rect.x*10 < line[end-1].rect.r*10+height(first)*11
+            && line[end].rect.x*100 < 38*w && !line[end].text.starts_with("[") && !line[end].text.starts_with("<")
+            && !has_word(compact(line[end].text),"enabled|disabled") { end += 1 }
+        let name = menu_label(line_text(line.slice(0,end)))
+        if name.starts_with(">") { name = name[1..name.len()].trim() }
+        if has_word(compact(name),"devicemanager|deuicemanager") { name = "Device Manager" }
+        let value = line_text(line.slice(end,line.len()))
+        for mark in ["[","<"," Enabled"," Disabled"] {
+            let at = name.find(mark) ?? name.len()
+            if at > 0 && at < name.len() && (name.ends_with("]") || name.ends_with(">") || name.ends_with(mark)) {
+                value = name[at..name.len()].trim()
+                name = name[0..at].trim()
+                break
+            }
+        }
+        let link = value.is_empty() && line[0].confidence > 860 && marker(img,first)
+        if edk && i > 0 && line.len() == 1 && lines[i-1].len() > 1 && !name.contains(" ") && !link {
+            let prev = lines[i-1][0].rect
+            if distance(first.x,prev.x)*10 < height(first)*4 && mid(first)*100 < mid(prev)*100+height(first)*145
+                && lines[i-1][1].rect.x < prev.r+first.r-first.x+height(first) {
+                let j = s.items.len()-1
+                let old = s.items[j].clone()
+                s.items[j].push(" $name")
+                if s.values.remove(old) is .Some(v) { s.values.insert(s.items[j].clone(), v) }
+                if index == .Some(i) || index == .Some(i-1) { s.selected = s.items[j].clone() }
+                continue
+            }
+        }
+        let v = compact(value)
+        if !v.is_empty() && ((value.starts_with("[") && value.ends_with("]")) || (value.starts_with("<") && value.ends_with(">"))) {
+            s.values.insert(name.clone(),value[1..value.len()-1].trim())
+        } else if has_word(v,"enabled|disabled|active|notactive|tpm20|tpm12") && !v.is_empty() {
+            s.values.insert(name.clone(),value)
+        } else if link { s.links.push(name.clone()) }
+        if index == .Some(i) { s.selected = name.clone() }
+        s.items.push(name)
+    }
+    if !valid_labels(s.items) && !(s.items.is_empty() && !s.tabs.is_empty()) { return Screen {} }
+    if compact(s.page) == "saveexit" && unique_optical(s.items) {
+        let header = position(names(s.items),"bootoverride")
+        for i in 0..s.items.len() {
+            if optical_label(s.items[i]) && header < i && !s.values.contains(s.items[i]) { s.optical = true }
+        }
+    }
+    s
+}

@@ -1,0 +1,163 @@
+namespace lifeline
+
+priv fn probe(s: Session) needs { Mac,Network,Video,Vision,std.sys.Random,std.sys.Clock,std.sys.Stdio } fails { Error } {
+    let control = s.socket("ws?stream=1")?
+    defer control.close()
+    let media = s.socket("media/ws")?
+    defer media.close()
+    let p = player()
+    defer p.close()
+    let deadline = now()+4000
+    let frames: u64 = 0
+    let size: u64 = 0
+    let last: u64 = 0
+    while now() < deadline {
+        if now()-last >= 1000 {
+            last = now()
+            media.send(2,[0u8])?
+            control.send(1,r#"{"event_type":"ping","event":{}}"#)?
+        }
+        let _ = control.next()?
+        let .Some(f) = media.next()? else { pause(1); continue }
+        if f.opcode == 1 && (std.text.from_utf8(f.payload) ?? "").contains("h264") {
+            media.send(1,r#"{"event_type":"start","event":{"type":"video","format":"h264"}}"#)?
+        } else if f.opcode == 2 && f.payload.len() > 2 && f.payload[0] == 1 {
+            p.feed(f.payload.view_of()[2..f.payload.len()])?
+            frames += 1
+            size += f.payload.len()
+        }
+    }
+    std.sys.Stdio.eprintln("frames=$frames bytes=$size samples=${p.presented} ${p.w}x${p.h} status=${Video.status(p.layer)} ready=${Video.visible(p.layer)}")
+    let report = s.status()?
+    std.sys.Stdio.eprintln(std.json.encode(report))
+    let snap = s.snapshot()?
+    let png = screenshot_png(snap)?
+    let image_copy = decode_frame(png)?
+    std.sys.Stdio.eprintln("PNG round-trip: ${image_copy.w}x${image_copy.h} (${png.len()} bytes)")
+    let text = screen_text(snap)?
+    std.sys.Stdio.eprintln("snapshot=${snap.len()} bytes recognized=${text.len()} bytes")
+    if !Video.visible(p.layer) { fail Error { message: "No decoded video" } }
+}
+
+priv const USAGE: str = """
+Lifeline · GL.iNet Comet
+  lifeline                              Open the native Mac client
+  lifeline add NAME HOST                 Save login in Keychain
+  lifeline list                          List saved machines as JSON
+  lifeline status NAME                   HDMI, USB and virtual media
+  lifeline probe NAME                    Verify JPEG, OCR and direct H.264
+  lifeline capture NAME --out shot.png   Save a private PNG or JPEG
+  lifeline see NAME                      Read the screen locally
+  lifeline wait NAME --text TEXT [--timeout 120s]
+  lifeline teach LABEL yes|no "example line"   Use @LABEL in a watch
+  lifeline ask NAME "Where is Secure Boot?"
+  lifeline navigate NAME "Secure Boot" --confirm
+  lifeline inspect IMAGE [question]      Read or inspect a local screenshot
+  lifeline interpret "enable virtualization"   Offline proposal only
+  lifeline key NAME Ctrl+Alt+Delete
+  lifeline type NAME --stdin             Type text using the device keymap
+  lifeline mount NAME rescue.iso         Attach an existing read-only ISO
+  lifeline eject NAME
+  lifeline resolution NAME 1920x1080 --confirm
+  lifeline mcp [--allow NAME] [--temporary NAME HOST FD] [--pixels] [--input NAME]
+For a temporary session, use a hostname with --password-fd 3 or --op-login op://vault/item/password.
+"""
+
+priv fn option(args: Vec<str>, flag: str) -> str {
+    for i in 0..args.len() { if args[i] == flag && i+1 < args.len() { return args[i+1].clone() } }
+    ""
+}
+
+priv fn timeout_value(s: str) -> u64 fails { Error } {
+    if s.is_empty() { return 120 }
+    let factor: u64 = if s.ends_with("m") { 60 } else { 1 }
+    let count = if s.ends_with("s") || s.ends_with("m") { s[0..s.len()-1].clone() } else { s.clone() }
+    let value = std.num.parse_u64(count) ?? 0
+    if value == 0 || value > 86400/factor { fail Error { message: "Expected a timeout of 1s to 1440m" } }
+    value*factor
+}
+
+priv fn cli(args: Vec<str>)
+    needs { Mac,Network,Vision,Vault,Video,UI,Render,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Random,std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Tty,std.os.Libc }
+    fails { Error,std.sys.IoError,std.Malformed,mcp.Error,mcp.stdio.Error } {
+    let list = profiles()?
+    if args.len() > 1 && args[0] == "preview" { preview(args)?; return }
+    if args.is_empty() || args[0] == "gui" || args[0].starts_with("-psn_") { desktop(list,[],0)?; return }
+    if args[0] == "verify" && args.len() == 3 {
+        let machines: Vec<Machine> = [Machine { name:args[1].clone(),host:args[1].clone() }, Machine { name:args[2].clone(),host:args[2].clone() }]
+        desktop(machines,[password("3")?,password("4")?],9000)?
+        return
+    }
+    if args[0] == "--help" || args[0] == "help" { std.sys.Stdio.write_out(USAGE)?; return }
+    let cmd = args[0].clone()
+    if cmd == "list" { std.sys.Stdio.write_out("${std.json.encode(list)}\n")?; return }
+    if cmd == "mcp" { serve(list,args)?; return }
+    if args.len() < 2 { fail Error { message: "Missing argument. See lifeline --help" } }
+    let name = args[1].clone()
+    let fd = option(args,"--password-fd")
+    let use_op = args.contains("--op-login")
+    if use_op && (cmd == "add" || args.contains("--password-fd")) {
+        fail Error { message:"Use --op-login only for a temporary login, without --password-fd." }
+    }
+    if cmd == "add" && args.len() >= 3 {
+        let m = Machine { name, host: args[2].clone() }
+        let secret = password(fd)?
+        let session = login(m.host,secret)?
+        session.logout()
+        remember(mut list,m,secret)?
+        return
+    }
+    if cmd == "inspect" {
+        let bytes = std.sys.Fs.read_regular_bounded(name,16777216)?
+        let result = if args.len() > 2 { guidance(bytes.view_of(),args[2])? } else { screen_text(bytes.view_of())? }
+        std.sys.Stdio.write_out("${result}\n")?
+        return
+    }
+    if cmd == "interpret" {
+        let changeset = changes(model()?,[name])?
+        std.sys.Stdio.write_out("{\"executed\":false,\"proposal\":${std.json.encode(changeset)}}\n")?
+        return
+    }
+    if cmd == "teach" && args.len() == 4 && (args[2] == "yes" || args[2] == "no") {
+        teach(name,args[2]=="yes",args[3])?
+        return
+    }
+    let m = if fd.is_empty() && !use_op { resolve(list,name)? } else { Machine { name: name.clone(),host: name.clone() } }
+    let arg = if args.len() >= 3 && !args[2].starts_with("--") { args[2].clone() } else { "" }
+    if cmd == "capture" && arg.is_empty() { arg = option(args,"--out") }
+    if cmd == "wait" && arg.is_empty() { arg = option(args,"--text") }
+    if (cmd == "resolution" || cmd == "navigate") && !args.contains("--confirm") { fail Error { message: "This changes the remote console. Add --confirm to proceed." } }
+    if cmd == "type" && args.contains("--stdin") { arg = std.sys.Stdio.read_all_bytes(8193)?.to_str()? }
+    if cmd != "status" && cmd != "probe" && cmd != "see" && cmd != "eject" && arg.is_empty() { fail Error { message: "Missing argument. See lifeline --help" } }
+    if !valid_host(m.host) { fail Error { message:"Invalid Comet address" } }
+    let secret = if use_op { op_login(option(args,"--op-login"))? }
+        else if fd.is_empty() { credential(m.host)? } else { password(fd)? }
+    if cmd == "probe" {
+        let s = login(m.host,secret)?
+        defer s.logout()
+        probe(s)?
+        return
+    }
+    let result = standalone(m,secret,Job { action: cmd, arg, timeout: timeout_value(option(args,"--timeout"))? })?
+    std.sys.Stdio.write_out("${result.text}\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, Mac, Network, UI, Render, Video, Vision, Vault } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let args = std.os.args()
+        let err = try {
+            cli(args)?
+            return 0
+        } catch {
+            Error { message } => message,
+            mcp.Error { message,.. } => message,
+            mcp.stdio.Error { message,.. } => message,
+            std.sys.IoError { .. } => "I/O error",
+            std.Malformed { .. } => "Invalid UTF-8",
+        }
+        std.sys.Stdio.eprintln("Lifeline: $err")
+        1
+    }
+}

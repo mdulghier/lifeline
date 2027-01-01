@@ -1,0 +1,49 @@
+namespace lifeline
+
+pub struct Error { message: str }
+pub fn safe_name(s: str, other: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_upper(b) || std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b)
+            || (b < 128 && other.contains(s[i..i+1]))) { return false }
+    }
+    !s.is_empty()
+}
+
+// KeyboardEvent.code names accepted by GLKVM. Check all of them before executing a script.
+priv const KEYS: str = """
+KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM
+KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ
+Digit0 Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9
+F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F20
+ControlLeft ControlRight AltLeft AltRight ShiftLeft ShiftRight MetaLeft MetaRight
+ArrowDown ArrowLeft ArrowRight ArrowUp Backspace Delete End Enter Escape Home Insert
+PageDown PageUp Pause PrintScreen ScrollLock Space Tab CapsLock ContextMenu NumLock
+Backquote Backslash BracketLeft BracketRight Comma Equal Minus Period Quote Semicolon Slash
+Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 Numpad8 Numpad9
+NumpadAdd NumpadDecimal NumpadDivide NumpadEnter NumpadMultiply NumpadSubtract
+IntlBackslash IntlRo IntlYen KanaMode Convert NonConvert Power AudioVolumeDown AudioVolumeMute AudioVolumeUp
+"""
+
+priv fn key_path(chord: str) -> str fails { Error } {
+    let keys: Vec<str> = []
+    for part in chord.split("+") {
+        if !safe_name(part, "") { fail Error { message: "invalid key or chord" } }
+        let key = match std.text.ascii_lower_str(part) {
+            "ctrl" => "ControlLeft", "alt" => "AltLeft", "shift" => "ShiftLeft",
+            "meta" => "MetaLeft", "esc" => "Escape", "del" => "Delete",
+            "down" => "ArrowDown", "up" => "ArrowUp", "left" => "ArrowLeft", "right" => "ArrowRight",
+            _ if part.len() == 1 && std.text.is_ascii_digit(part.byte(0)) => "Digit$part",
+            _ if part.len() == 1 => "Key${std.text.ascii_upper_str(part)}",
+            _ => part.clone(),
+        }
+        let names = KEYS.replace("\n", " ")
+        if !(" $names ").contains(" $key ") || keys.contains(key) {
+            fail Error { message: "unsupported or duplicate key in chord" }
+        }
+        keys.push(key)
+    }
+    if keys.len() == 1 { return "hid/events/send_key?key=${keys[0]}" }
+    let combo = std.text.join(keys, ",")
+    "hid/events/send_shortcut?keys=$combo"
+}

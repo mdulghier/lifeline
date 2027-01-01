@@ -1,0 +1,191 @@
+namespace lifeline
+
+priv struct Move { key: str, expected: str, item: str = "", toward: str = "" }
+priv struct Waypoint { page: str, item: str }
+priv struct Explorer {
+    query: Request, enter: bool, stack: Vec<Waypoint> = [], seen: Set<str> = Set.new<str>(),
+    tried: Set<str> = Set.new<str>(), tabs: Map<str,f32> = Map.new<str,f32>(), returning: bool = false,
+}
+
+priv fn approach(m: Model, mut e: Explorer, s: Screen, signature: str, target: str, horizontal: bool, link: bool, back: bool) -> Move fails { Error } {
+    let labels = if horizontal { s.tabs.clone() } else { s.items.clone() }
+    let ids = names(labels)
+    let item = compact(s.selected)
+    let a = position(ids,if horizontal { compact(s.page) } else { item.clone() })
+    let b = position(ids,target)
+    let key = relative_key(m,a,b,labels.len(),horizontal,link,back)?
+    let step = Move { key: key.clone(), expected: s.page.clone(), toward: labels[b].clone() }
+    if key == "Enter" {
+        if s.loader {
+            if !e.enter || !firmware_entry(s.page,item) { fail Error { message: "firmware entry may restart the machine, authorize with --enter-setup" } }
+            step.expected = "Main"
+        } else {
+            if !s.links.contains(s.selected) || !group(item) || s.values.contains(s.selected) { fail Error { message: "no verified submenu marker" } }
+            let _ = e.tried.insert("$signature/$item")
+            e.stack.push(Waypoint { page: s.page.clone(), item: s.selected.clone() })
+            step.expected = s.selected.clone()
+        }
+    } else if key == "Escape" {
+        if !e.stack.is_empty() {
+            let parent = e.stack.pop() ?? Waypoint { page: "", item: "" }
+            step.expected = parent.page
+            step.item = parent.item
+        } else {
+            step.expected = "Parent menu"
+            e.returning = true
+        }
+        step.toward = step.expected.clone()
+    } else if horizontal && a != b { step.expected = labels[if b > a { a+1 } else { a-1 }].clone() }
+    step
+}
+
+priv struct Candidate { score: f32 = -1.0, distance: u64 = 0, label: str = "" }
+priv fn consider(mut best: Candidate, score: f32, delta: u64, label: str) {
+    if score > best.score || (score == best.score && (delta < best.distance || (delta == best.distance && label > best.label))) {
+        best = Candidate { score, distance: delta, label: label.clone() }
+    }
+}
+
+priv fn adaptive_move(m: Model, mut e: Explorer, s: Screen) -> Move fails { Error } {
+    if !s.adaptive { fail Error { message: "could not verify a keyboard menu" } }
+    let page = compact(s.page)
+    let item = compact(s.selected)
+    let rows = names(s.items)
+    let tabs = names(s.tabs)
+    let links = names(s.links).filter { name => group(name) }
+    let signature = std.text.join(e.stack.map { p => compact(p.item) },"/"); signature.push("/$page")
+    if e.returning { let _ = e.tried.insert("$signature/$item"); e.returning = false }
+    if !e.seen.insert("$signature/$item/${e.tried.len()}/${e.tabs.len()}") { fail Error { message: "repeated menu, inspect the console" } }
+    if e.query.topic == "Firmware setup" && !s.loader {
+        return approach(m,mut e,s,signature,if tabs.is_empty() { item } else { page },!tabs.is_empty(),false,false)?
+    }
+    if s.loader {
+        if !e.query.topic.is_empty() {
+            let entries = rows.filter { name => firmware_entry(s.page,name) }
+            if entries.len() == 1 { return approach(m,mut e,s,signature,entries[0],false,true,false)? }
+        }
+        let target = e.query.label.clone()
+        if rows.contains(target) { return approach(m,mut e,s,signature,target,false,false,false)? }
+        fail Error { message: "entry not visible in loader" }
+    }
+    let matches: Vec<u64> = []
+    let high: u64 = 0
+    for i in 0..rows.len() {
+        let r = rows[i].clone()
+        if item.is_empty() || e.tried.contains("$signature/$r") || (r != item && !links.contains(r) && has_word(page,"main|information|overview")) { continue }
+        let score = match_score(m,e.query,r)
+        if score > high { high = score; matches.clear() }
+        if score > 0 && score == high { matches.push(i) }
+    }
+    if matches.len() > 1 {
+        let values = matches.filter { i => s.values.contains(s.items[i]) }
+        if !values.is_empty() { matches = values }
+        let switches: Vec<u64> = []
+        let status = true
+        for i in matches {
+            let value = compact(s.values.get(s.items[i]) ?? "")
+            if !value.is_empty() && has_word(value,"enabled|disabled|on|off") { switches.push(i) }
+            else if !rows[i].ends_with("type") && !rows[i].ends_with("state") && !rows[i].ends_with("status") { status = false }
+        }
+        if status && switches.len() == 1 { matches = switches }
+        if matches.len() != 1 { fail Error { message: "several controls match, ask for the exact label" } }
+    }
+    if !matches.is_empty() {
+        let target = rows[matches[0]].clone()
+        return approach(m,mut e,s,signature,target,false,links.contains(target),false)?
+    }
+    if tabs.contains(e.query.label) {
+        let target = e.query.label.clone()
+        return approach(m,mut e,s,signature,target,true,false,false)?
+    }
+    let local = Candidate {}
+    if !item.is_empty() {
+        for i in 0..rows.len() {
+            let r = rows[i].clone()
+            if e.tried.contains("$signature/$r") || !group(r) || s.values.contains(s.items[i]) { continue }
+            let score = relevance(m,e.query,r)
+            if !links.contains(r) && (r == item || score < 0.24 || !tabs.is_empty()) { continue }
+            consider(mut local,score,distance(i,position(rows,item)),r)
+        }
+    }
+    if !tabs.is_empty() {
+        e.tabs.insert(page.clone(),local.score)
+        let other = Candidate {}
+        for i in 0..tabs.len() {
+            let tab = tabs[i].clone()
+            if tab == page || has_word(tab,"exit|saveexit|restart") { continue }
+            let score = e.tabs.get(tab) ?? relevance(m,e.query,tab)
+            if score >= 0.0 { consider(mut other,score,distance(i,position(tabs,page)),tab) }
+        }
+        if !other.label.is_empty() && (local.label.is_empty() || (other.score > local.score+0.23 && local.score < 0.6)) {
+            return approach(m,mut e,s,signature,other.label,true,false,false)?
+        }
+    }
+    if !local.label.is_empty() { return approach(m,mut e,s,signature,local.label,false,true,false)? }
+    if !e.stack.is_empty() || (s.submenu && (group(page) || page == "firmwaresetup")) {
+        return approach(m,mut e,s,signature,item,false,false,true)?
+    }
+    fail Error { message: "no verified route from this menu" }
+}
+
+priv fn accepts(s: Screen, step: Move, after: Screen) -> bool {
+    if step.key == "Enter" && s.loader { return !after.loader && (after.adaptive || after.page == "Main") }
+    if !s.adaptive {
+        return !after.adaptive && after.page == step.expected && (step.item.is_empty() || step.item == after.selected)
+    }
+    if !after.adaptive || after.loader != s.loader { return false }
+    let page = compact(after.page)
+    let new = compact(after.selected)
+    let old = names(s.items)
+    let rows = names(after.items)
+    match step.key {
+        "ArrowUp" | "ArrowDown" => {
+            if page != compact(s.page) || new.is_empty() { return false }
+            if optical_label(step.toward) && !step.item.is_empty() { return optical_move_ok(s,step,after) }
+            let target = compact(step.toward)
+            let a = position(old,compact(s.selected))
+            let goal = position(old,target)
+            let b = position(rows,new)
+            if !rows.contains(target) || goal >= old.len() || b >= rows.len() { return false }
+            if s.loader {
+                return old.len() == rows.len() && goal == position(rows,target) &&
+                    (if step.key == "ArrowDown" { b == a+1 } else { b+1 == a })
+            }
+            if !old.contains(new) { return false }
+            let j = position(old,new)
+            if step.key == "ArrowDown" { a < j && j <= goal } else { goal <= j && j < a }
+        },
+        "ArrowLeft" | "ArrowRight" => !after.tabs.is_empty() && page == compact(step.expected),
+        "Escape" => {
+            if !step.item.is_empty() { return page == compact(step.expected) && new == compact(step.item) }
+            group(new) && after.links.contains(after.selected) && (compact(s.page) == new || compact(s.page) == "firmwaresetup") && old != rows
+        },
+        "Enter" => after.submenu && old != rows && (page == compact(s.selected) || page == "firmwaresetup"),
+        _ => false,
+    }
+}
+priv fn optical_label(label: str) -> bool {
+    let name = compact(label).replace("g1inet","glinet").replace("0ptical","optical")
+    name == "uefiglinetopticaldrive" || name == "uefiglinetopticaldrive100"
+}
+
+priv fn unique_optical(items: Vec<str>) -> bool {
+    items.filter { name => optical_label(name) }.len() == 1
+}
+
+// Inversion of the selected row can make a disk model's O look like 0.
+// Compare the entire menu for arrows only. Enter still needs the unique,
+// explicitly recognized Comet label and a second identical observation.
+priv fn optical_rows(s: Screen) -> Vec<str> {
+    s.items.map { name => if optical_label(name) { "comet-optical" } else { compact(name).replace("0","o") } }
+}
+
+priv fn optical_move_ok(s: Screen, step: Move, after: Screen) -> bool {
+    if !s.optical || !after.optical || optical_rows(s) != optical_rows(after) { return false }
+    let a = position(s.items,s.selected)
+    let b = position(after.items,after.selected)
+    if a >= s.items.len() || b >= s.items.len() { return false }
+    let header = position(names(s.items),"bootoverride")
+    if step.key == "ArrowDown" { return b == a+1 || (b == a+2 && header == a+1) }
+    b+1 == a || (b+2 == a && header == b+1)
+}

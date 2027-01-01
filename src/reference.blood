@@ -1,0 +1,313 @@
+namespace lifeline
+
+// Observed M5 console. A glyph is 10x16 samples on a 100x31 grid.
+priv struct Grid { text: Vec<str>, white: Vec<u64>, blue: Vec<u64>, green: Vec<u64>, dark: u64 }
+
+priv fn read_grid(m: Model, img: image.Image) -> Grid fails { Error } {
+    let h = img.h.to_u64()
+    let plane = resized(crop(img,Rect { x: 0, r: img.w.to_u64(), y: (12*h+720)/1440, b: (1426*h+720)/1440 }),1000,496)?
+    let g = Grid { text: [], white: [], blue: [], green: [], dark: 0 }
+    let input = Vec.filled<f32>(160,0.0)
+    for row in 0..31 {
+        let line = ""
+        for col in 0..100 {
+            let edges: Vec<u64> = []
+            let hi: u64 = 0
+            let lo: u64 = 255
+            let white: u64 = 0
+            let blue: u64 = 0
+            let green: u64 = 0
+            for y in 0..16 {
+                for x in 0..10 {
+                    let at = ((row*16+y)*1000+col*10+x)*4
+                    let v = plane.pixels[at+1].to_u64()
+                    input[y*10+x] = v.to_f32()
+                    if y == 0 || y == 15 { edges.push(v) }
+                    if y >= 2 && y < 14 && x >= 1 && x < 9 { hi = std.num.max(hi,v); lo = std.num.min(lo,v) }
+                    if v > 180 { white += 1 }
+                    if v < 45 && row >= 6 && row < 23 && col >= 20 && col < 64 { g.dark += 1 }
+                    blue += plane.pixels[at+2].to_u64()
+                    green += v
+                }
+            }
+            g.white.push(white)
+            g.blue.push(blue/160)
+            g.green.push(green/160)
+            if hi-lo <= 32 { line.push(" "); continue }
+            edges.sort()
+            let bg = (edges[9]+edges[10]).to_f32()/2.0
+            let peak: f32 = 25.0
+            for i in 0..160 {
+                input[i] = std.f32.max(input[i]-bg,bg-input[i])
+                peak = std.f32.max(peak,input[i])
+            }
+            for i in 0..160 { input[i] = input[i]/peak }
+            if classify(m.glyph,input,0.8) is .Some(i) { line.push(m.alphabet[i..i+1]) }
+            else { line.push("?") }
+        }
+        g.text.push(line)
+    }
+    g
+}
+
+priv fn average(values: Vec<u64>, row: u64, col: u64, n: u64) -> u64 {
+    let sum: u64 = 0
+    for i in 0..n { sum += values[row*100+col+i] }
+    sum/n
+}
+
+priv fn reference_page(m: Model, name: str) -> view Page from { m } fails { Error } {
+    for p in m.pages { if p.title == name { return p } }
+    fail Error { message: "no reference page" }
+}
+
+priv fn reference_dialog(g: Grid) -> Screen {
+    let s = Screen { page: "Firmware dialog" }
+    for title in ["Install factory defaults","Exit Without Saving","Platform Key","Secure Boot"] {
+        let row: u64 = match title { "Platform Key" => 11, "Secure Boot" => 13, _ => 12 }
+        if !g.text[row][30..70].contains(title) { continue }
+        s.values.insert("dialog",title.clone())
+        for i in row+1..18 {
+            for choice in ["Yes","No","Details","Export","Update","Delete","Disabled","Enabled"] {
+                let col = g.text[i][30..70].find(choice) ?? 40
+                if col < 40 && average(g.blue,i,30+col,choice.len()) < 85 { s.values.insert("highlight",choice.clone()) }
+            }
+        }
+        break
+    }
+    s
+}
+
+priv fn reference_firmware(m: Model, g: Grid) -> Screen {
+    let rows: Vec<u64> = []
+    for i in 3..29 {
+        let count: u64 = 0
+        for c in 3..34 { count += g.white[i*100+c] }
+        if count > 70 { rows.push(i) }
+    }
+    if rows.len() != 1 { return Screen {} }
+    let row = rows[0]
+    for p in m.pages {
+        if !p.entry.is_empty() || !p.rows.contains(row) { continue }
+        let tab = p.path[0].clone()
+        if p.parent.is_empty() {
+            if g.text[1].trim() != "Main  Advanced  Security  Boot  Save & Exit" { continue }
+            let at = g.text[1].find(tab) ?? 100
+            if at == 100 || average(g.green,1,at,tab.len()) < 100 { continue }
+        } else if g.text[1].trim() != tab { continue }
+        let matches = for i in 0..p.rows.len() {
+            let label = g.text[p.rows[i]][3..65].trim().split(" ").filter { x => !x.is_empty() }
+            if !std.text.join(label," ").starts_with(p.items[i]) { break false }
+        } else { true }
+        if !matches { continue }
+        if p.title == "UEFI USB Drive BBS Priorities" && !g.text[3][40..100].starts_with("[UEFI: Glinet Optical") { continue }
+        if p.title == "UEFI NVME Drive BBS Priorities" && !g.text[3][40..100].starts_with("[Linux Boot Manager]") { continue }
+        let item = p.items[position(p.rows,row)].clone()
+        for child in m.pages {
+            if child.parent == p.title && child.title == item && (g.text[row][3..40].trim() != item || g.white[row*100+1] < 25) {
+                return Screen {}
+            }
+        }
+        let s = Screen { page: p.title.clone(), selected: item, firmware: "AMI Aptio" }
+        if p.title == "Save & Exit" && g.text[7][3..65].trim() == "Boot Override" {
+            s.optical = optical_label(g.text[10][3..65]) && unique_optical(g.text.map { line => line[3..65].clone() })
+        }
+        for i in 0..p.rows.len() {
+            let r = p.rows[i]
+            let value = g.text[r][40..65].trim()
+            if value.starts_with("[") {
+                if !value.contains("]") { value.push(" ${g.text[r+1][40..65].trim()} ${g.text[r+2][40..65].trim()}") }
+                let end = value.find("]") ?? 0
+                if end > 1 && !value[1..end].contains("?") { s.values.insert(p.items[i].clone(),value[1..end].clone()) }
+            }
+            if p.title == "Expert Key Management" && r >= 12 && r <= 17 {
+                let count = g.text[r][36..41].trim()
+                if (std.num.parse_u64(count) ?? std.u64.MAX) != std.u64.MAX { s.values.insert(p.items[i].clone(),if count == "1" { "1 key" } else { "$count keys" }) }
+            }
+        }
+        if p.title == "Secure Boot" {
+            let mode = g.text[3][40..65].trim()
+            let status = g.text[6][40..65].trim()
+            if mode == "User" || mode == "Setup" { s.values.insert("System Mode",mode) }
+            if status == "Active" || status == "Not Active" { s.values.insert("Status",status) }
+        }
+        return s
+    }
+    Screen {}
+}
+
+priv fn prompt(img: image.Image, r: Rect, template: Vec<u8>) -> bool fails { Error } {
+    let patch = resized(crop(img,r),160,12)?
+    let diff: u64 = 0
+    for i in 0..1920 {
+        let v = (299*patch.pixels[4*i].to_u64()+587*patch.pixels[4*i+1].to_u64()+114*patch.pixels[4*i+2].to_u64())/1000
+        diff += distance(v,template[i].to_u64())
+    }
+    diff < 12*1920
+}
+
+priv fn reference(m: Model, img: image.Image, g: Grid) -> Screen fails { Error } {
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    let t = g.text.clone()
+    if t[0].trim() == "Aptio Setup - AMI" {
+        if g.dark > 2992 { return reference_dialog(g) }
+        if t[30][30..47] == "Version 2.22.1286" { return reference_firmware(m,g) }
+    }
+    let page = if t[11][37..63] == "Please select boot device:" { "Boot picker" }
+        else if t[1][39..47] == "GNU GRUB" && t[4][3..8] == "NixOS" && t[4].contains(" Installer") { "GRUB" }
+        else if t[16].trim() == "Reboot Into Firmware Interface" && t[14].trim().starts_with("NixOS ") && t[15].trim().starts_with("NixOS ") { "systemd-boot" }
+        else { "" }
+    if !page.is_empty() {
+        let p = reference_page(m,page)?
+        let s = Screen { page: page.clone(), loader: true }
+        if page == "Boot picker" {
+            s.optical = optical_label(t[15][29..70]) && unique_optical(t.map { line => line[29..70].clone() })
+        }
+        // Keep the full version in the equality check before a live boot.
+        // The short label alone is enough only to navigate this menu.
+        if page == "GRUB" {
+            let entry = t[4][3..98].trim()
+            let parts = entry.split(" ")
+            if parts.len() == 3 && parts[0] == "NixOS" && parts[2] == "Installer" &&
+                safe_name(parts[1],".-") && std.text.is_ascii_digit(parts[1].byte(0)) {
+                s.installer_entry = entry
+            }
+        }
+        for i in 0..p.rows.len() {
+            let r = p.rows[i]
+            if page == "Boot picker" && !t[r][29..100].starts_with(p.items[i]) { return Screen {} }
+            if page == "GRUB" && r != 4 && t[r][3..98].trim() != p.items[i] { return Screen {} }
+            if page == "systemd-boot" && r < 16 {
+                let parts = t[r].split("Generation ")
+                if parts.len() == 2 {
+                    let n = parts[1].split(".")[0].split(",")[0].clone()
+                    if (std.num.parse_u64(n) ?? std.u64.MAX) != std.u64.MAX { s.values.insert(p.items[i].clone(),"Generation $n") }
+                }
+            }
+            let active = match page {
+                "Boot picker" => average(g.blue,r,29,7) < 85,
+                "GRUB" => g.white[r*100+2] > 0,
+                _ => average(g.green,r,8,2) > 100,
+            }
+            if active {
+                if !s.selected.is_empty() { return Screen {} }
+                if page == "Boot picker" && p.items[i] == p.entry && t[r][29..70].trim() != p.entry { return Screen {} }
+                s.selected = p.items[i].clone()
+            }
+        }
+        if !s.selected.is_empty() { return s }
+    }
+    if prompt(img, Rect { x: 0,y: h*1382/1440,r: w*825/2560,b: h*1422/1440 },m.unlock)? { return Screen { page: "Disk passphrase" } }
+    if prompt(img, Rect { x: w*32/2560,y: 0,r: w*336/2560,b: h*32/1440 },m.installer)? { return Screen { page: "Agent Box Installer" } }
+    Screen {}
+}
+
+priv fn embedded_screen(m: Model, img: image.Image, adaptive: bool) -> Option<Frame> fails { Error } {
+    if img.w < 180 || img.h < 180 { return .Some(Frame { screen: Screen {} }) }
+    let h = img.h.to_u64()
+    if distance(img.w.to_u64()*9,h*16) > h { return .None }
+    let g = read_grid(m,img)?
+    let known = reference(m,img,g)?
+    if known.page != "Unknown" && (!adaptive || known.selected.is_empty()) {
+        return .Some(Frame { screen: known, grid: g.text })
+    }
+    .None
+}
+
+priv fn location(p: Page, row: u64) -> str {
+    let path = std.text.join(p.path," / ")
+    "$path / ${p.items[row]}"
+}
+
+priv fn destination(m: Model, question: str, current: str, q: Request) -> Waypoint fails { Error } {
+    let query = words(question)
+    let aliases = Map.new<str,Waypoint>()
+    for p in m.pages {
+        for i in 0..p.items.len() {
+            let state = Waypoint { page: p.title.clone(), item: p.items[i].clone() }
+            if std.text.ascii_lower_str(question.trim()) == std.text.ascii_lower_str(location(p,i)) { return state }
+            let name = words(p.items[i])
+            if (p.entry.is_empty() || current == p.title) && !aliases.contains(name) { aliases.insert(name,state) }
+        }
+    }
+    for p in m.pages {
+        if p.entry.is_empty() { aliases.insert(words(p.title),Waypoint { page: p.title.clone(),item: p.items[0].clone() }) }
+    }
+    for record in [
+        "Trusted Computing|TPM Support|tpm|tpm 2 0",
+        "AMD fTPM configuration|AMD fTPM switch|ftpm|firmware tpm|amd ftpm",
+        "CPU Configuration|SVM Mode|virtualization|svm",
+        "Advanced|Wake On LAN|wol", "Advanced|Auto Power On|power after outage|ac power",
+        "Expert Key Management|Factory Key Provision|key management|secure boot keys|factory key provisioning",
+        "Expert Key Management|Platform Key|pk", "Expert Key Management|Key Exchange Keys|kek",
+        "Expert Key Management|Authorized Signatures|db", "Expert Key Management|Forbidden Signatures|dbx",
+        "Boot|Boot Option #1|boot order|boot priority", "Save & Exit|Linux Boot Manager|boot override",
+        "Main|Power Limit Select|bios|firmware setup|enter setup|bios setup", "Secure Boot|Secure Boot|system mode|setup mode",
+    ] {
+        let fields = record.split("|")
+        for i in 2..fields.len() { aliases.insert(fields[i].clone(),Waypoint { page: fields[0].clone(),item: fields[1].clone() }) }
+    }
+    for name in ["boot from usb","usb installer","optical drive","virtual cd","installer iso"] {
+        aliases.insert(name.clone(),Waypoint { page: if current == "Boot picker" { "Boot picker" } else { "Save & Exit" },item: "UEFI: Glinet Optical Drive" })
+    }
+    let here = reference_page(m,current)?
+    if !here.entry.is_empty() {
+        for item in here.items { aliases.insert(words(item),Waypoint { page: current.clone(),item: item.clone() }) }
+    }
+    if aliases.lookup(query) is .Some(target) { return target }
+    let found: Vec<str> = []
+    for name in aliases.keys_view() {
+        if !has_word(name,"boot|bios|security|advanced|main|options") && has_word(query,name) { found.push(name.clone()) }
+    }
+    let best: Option<Waypoint> = .None
+    for name in found {
+        let skip = for other in found { if name != other && has_word(other,name) { break true } } else { false }
+        if skip { continue }
+        if aliases.lookup(name) is .Some(t) {
+            if best is .Some(old) && (old.page != t.page || old.item != t.item) { fail Error { message: "ambiguous reference destination" } }
+            best = .Some(t)
+        }
+    }
+    if best is .Some(t) { return t }
+    if !q.topic.is_empty() && aliases.lookup(words(q.topic)) is .Some(t) { return t }
+    fail Error { message: "unknown reference destination, see --list" }
+}
+
+priv fn reference_move(m: Model, s: Screen, target: Waypoint, enter: bool) -> Move fails { Error } {
+    let p = reference_page(m,s.page)?
+    let dest = reference_page(m,target.page)?
+    let a = position(p.items,s.selected)
+    let b = position(dest.items,target.item)
+    if a == p.items.len() || b == dest.items.len() || (!dest.entry.is_empty() && p.title != dest.title) {
+        fail Error { message: "no safe route from this page" }
+    }
+    let n = m.policy.w.len()/m.policy.b.len()
+    let inputs = Vec.filled<f32>(n,0.0)
+    inputs[p.offset+a] = 1.0
+    inputs[n/2+dest.offset+b] = 1.0
+    let key = key_prediction(m.policy,inputs)?
+    if key.is_empty() && s.page == target.page && a == b { return Move { key, expected: s.page.clone() } }
+    if s.page == target.page && a == b { fail Error { message: "inconsistent arrival prediction" } }
+    if (key == "ArrowDown" && a+1 < p.items.len()) || (key == "ArrowUp" && a > 0) {
+        return Move { item: p.items[if key == "ArrowDown" { a+1 } else { a-1 }].clone(), expected: s.page.clone(), key }
+    }
+    if (key == "ArrowLeft" || key == "ArrowRight") && m.tabs.contains(s.page) {
+        let i = position(m.tabs,s.page)
+        let next = if key == "ArrowRight" { i+1 } else { i+m.tabs.len()-1 }
+        return Move { key, expected: m.tabs[next%m.tabs.len()].clone() }
+    }
+    if key == "Escape" && !p.parent.is_empty() { return Move { key, expected: p.parent.clone(), item: s.page.clone() } }
+    if key == "Enter" {
+        for child in m.pages {
+            if child.title == s.selected && child.parent == s.page && dest.path.contains(s.selected) {
+                return Move { key, expected: s.selected.clone() }
+            }
+        }
+        if !p.entry.is_empty() && p.entry == s.selected && dest.entry.is_empty() {
+            if !enter { fail Error { message: "firmware entry may restart the machine, authorize with --enter-setup" } }
+            return Move { key, expected: "Main" }
+        }
+    }
+    fail Error { message: "prediction is not an allowed movement" }
+}

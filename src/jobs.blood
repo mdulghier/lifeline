@@ -1,0 +1,136 @@
+namespace lifeline
+
+priv struct Work {
+    session: Session, job: Job, generation: u64
+}
+priv struct Output {
+    host: str, generation: u64, action: str, arg: str, result: Result<Reply,Error>
+}
+priv linear struct Tasks {
+    lookups: Vec<Lookup>,
+    waiting: Vec<std.sys.Thread<Output>>
+}
+
+priv fn finish_tasks(move tasks: Tasks) needs { std.sys.Process } {
+    let Tasks { waiting,lookups } = move tasks
+    lookups.drain_with { move job => cancel_lookup(move job) }
+    waiting.drain_with { move t => let _ = std.sys.Thread.join(move t) }
+}
+
+priv fn work(move w: Work) -> Output needs { Mac,Network,Vision,std.sys.Clock,std.os.Libc,std.sys.Fs } {
+    let pool = Mac.pool()
+    defer Mac.drain(pool)
+    let rule = if w.job.action == "check" { w.job.arg.clone() } else { "" }
+    let result = try {
+        match w.job.action {
+            "status" => {
+                let info = w.session.status()?
+                let res = if info.resolution.is_empty() { "HDMI unknown" } else { info.resolution.clone() }
+                let usb = if info.usb { "USB connected" } else { "USB disconnected" }
+                let media = info.media ?? "No media"
+                Reply { text:"$res   ·   $usb   ·   $media" }
+            },
+            "thumb" | "history" | "copyimage" => Reply { jpeg: w.session.snapshot()? },
+            "check" => {
+                let found = matches(screen_text(w.session.snapshot()?)?,w.job.arg,w.job.samples)?
+                Reply { text: if found { "match" } else { "" } }
+            },
+            _ => run_job(w.session,w.job)?,
+        }
+    } catch { Error { message } => {
+        return Output { host:w.session.host.clone(), generation:w.generation, action:w.job.action.clone(),arg:rule, result:.Err(Error { message }) }
+    } }
+    Output { host:w.session.host.clone(), generation:w.generation, action:w.job.action.clone(),arg:rule, result:.Ok(move result) }
+}
+
+priv fn submit(mut d: Desktop, mut tasks: Tasks,index: u64,action: str,arg: str = "")
+    needs { Mac,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Fs,std.sys.Env } {
+    let .Some(s) = d.tiles[index].session else { notify(mut d,"No live connection"); return }
+    if d.tiles[index].busy && !has_word(action,"check|thumb|history") { notify(mut d,"An action is already running on this machine"); return }
+    let job = Job { action: action.clone(),arg: arg.clone() }
+    if needs_control(action) {
+        job.lock = input_path(s.host) catch { Error { message } => { notify(mut d,message); return } }
+    }
+    if action == "check" && arg.starts_with("@") { job.samples = examples(arg[1..arg.len()]) ?? [] }
+    let w = Work { session: s.clone(), job,generation: d.tiles[index].generation }
+    let started = std.sys.Thread.spawn(move w, std.sys.Thread.Options { name: .Some("lifeline.action") }) { move item => work(move item) }
+    match move started {
+        .Ok(t) => {
+            tasks.waiting.push_linear(move t)
+            if action == "check" { d.tiles[index].checking = true }
+            else if action == "thumb" || action == "history" { d.tiles[index].sampling = true }
+            else { d.tiles[index].busy = true }
+        },
+        .Err(_) => notify(mut d,"Could not start action"),
+    }
+}
+
+priv fn complete(mut d: Desktop,move output: Output) needs { Mac,UI,std.sys.Clock } {
+    let i = 0u64
+    while i < d.tiles.len() && d.tiles[i].machine.host != output.host { i += 1 }
+    if i >= d.tiles.len() || d.tiles[i].generation != output.generation { return }
+    let name = d.tiles[i].machine.name.clone()
+    let action = output.action.clone()
+    if action == "check" {
+        d.tiles[i].checking = false
+        if d.tiles[i].watch != output.arg { return }
+    } else if action == "thumb" || action == "history" { d.tiles[i].sampling = false }
+    else { d.tiles[i].busy = false }
+    let reply = match move output.result {
+        .Ok(r) => move r,
+        .Err(err) => {
+            if action == "check" { d.tiles[i].watch = ""; d.tiles[i].matched = false }
+            if action != "thumb" && action != "history" { notify(mut d,"$name  ·  ${err.message}") }
+            return
+        },
+    }
+    match action {
+        "thumb" | "history" => {
+            if d.tiles[i].thumb is .Some(old) { Mac.free(old) }
+            d.tiles[i].thumb = still(reply.jpeg)
+            if action == "history" && d.tiles[i].record && (d.history == 0 || d.active != i) {
+                if d.tiles[i].history.len() == 15 { let _ = d.tiles[i].history.remove(0) ?? [] }
+                d.tiles[i].history.push(move reply.jpeg)
+            }
+            d.dirty = true
+        },
+        "copyimage" => {
+            let board = UI.pasteboard(UI.boards())
+            let _ = UI.wipe(board)
+            let data = Mac.data(0,reply.jpeg)
+            defer Mac.free(data)
+            let _ = UI.set_data(board,data,ns("public.jpeg"))
+            notify(mut d,"$name  ·  Image copied")
+        },
+        "see" => {
+            if reply.text.is_empty() { notify(mut d,"No readable text"); return }
+            let board = UI.pasteboard(UI.boards())
+            let _ = UI.wipe(board)
+            let _ = UI.set_text(board,ns(reply.text),ns("public.utf8-plain-text"))
+            notify(mut d,"$name  ·  Screen text copied")
+        },
+        "check" => {
+            if d.tiles[i].watch != output.arg { return }
+            if reply.text == "match" && d.tiles[i].matched {
+                d.tiles[i].watch = ""
+                d.tiles[i].matched = false
+                notify(mut d,"$name  ·  Matched “${output.arg}” on two frames")
+                d.until = now()+30000
+                let _ = UI.attention(d.app,10)
+            } else { d.tiles[i].matched = reply.text == "match" }
+        },
+        _ => notify(mut d,"$name  ·  ${reply.text}"),
+    }
+}
+
+priv fn poll_tasks(mut d: Desktop,mut tasks: Tasks) needs { Mac,UI,std.sys.Clock } {
+    if tasks.waiting.is_empty_linear() { return }
+    let left = Vec.new_linear<std.sys.Thread<Output>>()
+    while !tasks.waiting.is_empty_linear() {
+        let t = tasks.waiting.pop_linear() ?? break
+        if t.is_finished() { complete(mut d,std.sys.Thread.join(move t)) }
+        else { left.push_linear(move t) }
+    }
+    let old = std.mem.replace(mut tasks.waiting,move left)
+    old.drain_with { move t => let _ = std.sys.Thread.join(move t) }
+}

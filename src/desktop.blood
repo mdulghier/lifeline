@@ -1,0 +1,199 @@
+namespace lifeline
+
+priv struct Opening { machine: Machine, secret: str, temporary: bool }
+
+priv struct Tile {
+    temporary: bool = false, connection: u64 = 0, sampling: bool = false, checking: bool = false,
+    machine: Machine, player: Player, session: Option<Session> = .None,
+    status: str = "Connecting…", usb: bool = false, hdmi: bool = true,
+    live: bool = false, last: u64 = 0, latency: u64 = 0, rate: u64 = 0,
+    frames: u64 = 0, epoch: u64 = 0, watch: str = "", matched: bool = false,
+    check_at: u64 = 0, busy: bool = false, generation: u64 = 0,
+    thumb: Option<Obj> = .None, history: Vec<Vec<u8>> = [], record: bool = false,
+    next_frame: u64 = 0, relative: bool = false,
+}
+
+priv struct Hit { area: BoxRect, action: str, index: u64 }
+priv struct Desktop {
+    app: Obj, window: Obj, root: Obj, scene: Option<Obj> = .None,
+    w: f64 = 0.0, h: f64 = 0.0, scale: f64 = 2.0,
+    tiles: Vec<Tile> = [], active: u64 = 0, wall: bool = false, held: bool = false,
+    buttons: u64 = 0, owner: i32 = -1, hover: str = "",
+    dirty: bool = true, quit: bool = false, hits: Vec<Hit> = [], surface: BoxRect = BoxRect { x: 0.0,y: 0.0,w: 0.0,h: 0.0 },
+    menu: str = "", query: str = "", choice: u64 = 0, options: Vec<Choice> = [],
+    message: str = "", until: u64 = 0, page: u64 = 0, zoom: bool = false,
+    picker: Option<Picker> = .None,
+    pending: Option<Opening> = .None, remove: bool = false, reconnect: bool = false,
+    history: u64 = 0, peek: bool = false, right_at: u64 = 0,
+}
+
+priv struct Choice { title: str, action: str, detail: str = "", index: u64 = 0 }
+
+priv fn rect(x: f64,y: f64,w: f64,h: f64) -> BoxRect { BoxRect { x,y,w,h } }
+
+priv fn inside(b: BoxRect, p: Point) -> bool { p.x >= b.x && p.x < b.x+b.w && p.y >= b.y && p.y < b.y+b.h }
+
+priv fn fit(b: BoxRect, width: f64, height: f64) -> BoxRect {
+    if width <= 0.0 || height <= 0.0 { return b }
+    let ratio = std.f64.min(b.w/width,b.h/height)
+    let w = width*ratio
+    let h = height*ratio
+    rect(b.x+(b.w-w)*0.5,b.y+(b.h-h)*0.5,w,h)
+}
+
+priv fn color(rgb: u64, alpha: f64 = 1.0) -> Obj needs { UI } {
+    let r = ((rgb>>16)&255).to_f64()/255.0
+    let g = ((rgb>>8)&255).to_f64()/255.0
+    let b = (rgb&255).to_f64()/255.0
+    UI.cg(UI.rgb(UI.colors(),r,g,b,alpha))
+}
+
+priv const WHITE: u64 = 0xf6f3f5
+priv const MUTED: u64 = 0xaaa6ae
+priv const RED: u64 = 0xff4659
+priv const PANEL: u64 = 0x211f23
+priv const LINE: u64 = 0x343135
+priv const GREEN: u64 = 0x8cdeb6
+priv const AMBER: u64 = 0xe9bd79
+
+@derive(Copy)
+priv struct Surface { layer: Obj, h: f64, scale: f64 }
+// Snap both edges after layout. Fractional origins cause the compositor to
+// filter an otherwise sharp backing store, especially on 1x displays.
+priv fn snap(value: f64,scale: f64) -> f64 { std.f64.round(value*scale)/scale }
+
+priv fn aligned(b: BoxRect,scale: f64) -> BoxRect {
+    let x = snap(b.x,scale)
+    let y = snap(b.y,scale)
+    rect(x,y,snap(b.x+b.w,scale)-x,snap(b.y+b.h,scale)-y)
+}
+
+priv fn flipped(v: Surface,b: BoxRect) -> BoxRect {
+    let p = aligned(b,v.scale)
+    rect(p.x,v.h-p.y-p.h,p.w,p.h)
+}
+
+priv fn box(v: Surface,b: BoxRect,fill_color: u64,radius: f64 = 0.0,alpha: f64 = 1.0) -> Obj needs { UI } {
+    let node = UI.layer(UI.layers())
+    UI.density(node,v.scale)
+    UI.frame(node,flipped(v,b))
+    UI.bg(node,color(fill_color,alpha))
+    UI.radius(node,radius)
+    UI.add(v.layer,node)
+    node
+}
+
+priv fn label(v: Surface, b: BoxRect, text: str, size: f64 = 13.0, ink: u64 = WHITE, weight: f64 = 0.0,
+              align: str = "left", mono: bool = false) needs { Mac,UI } {
+    let node = UI.layer(UI.texts())
+    let font = if mono { UI.mono(UI.fonts(),size,weight) } else { UI.sf(UI.fonts(),size,weight) }
+    let h = std.f64.ceil(size*1.35)
+    UI.frame(node,flipped(v,rect(b.x,b.y+(b.h-h)/2.0,b.w,h)))
+    UI.density(node,v.scale)
+    UI.font(node,font)
+    UI.font_size(node,size)
+    UI.text(node,ns(text))
+    UI.align(node,ns(align))
+    UI.truncate(node,ns("end"))
+    UI.ink(node,color(ink))
+    UI.add(v.layer,node)
+}
+
+priv fn stroke(layer: Obj, ink: u64, width: f64) needs { UI } {
+    UI.border_color(layer,color(ink))
+    UI.border(layer,width)
+}
+
+priv fn hit(mut d: Desktop, area: BoxRect, action: str, index: u64 = 0) {
+    d.hits.push(Hit { area,action: action.clone(),index })
+}
+
+priv fn button(v: Surface, mut d: Desktop, area: BoxRect, title: str, action: str, selected: bool = false)
+    needs { Mac,UI } {
+    if selected || d.hover == action { let _ = box(v,area,if selected { 0x39363a } else { 0x2a282cu64 },7.0) }
+    label(v,area,title,13.0,if selected { WHITE } else { 0xd5d2d7u64 },0.17,"center")
+    hit(mut d,area,action)
+}
+
+priv fn notify(mut d: Desktop, text: str) needs { std.sys.Clock } {
+    d.message = text.clone()
+    d.until = now()+4500
+    d.dirty = true
+}
+
+priv fn dialog(title: str, detail: str, ok: str, fields: Vec<str> = [], secure: bool = false) -> Option<Vec<str>> needs { Mac,UI } {
+    let alert = Mac.init(Mac.alloc(UI.alerts()))
+    defer Mac.release(alert)
+    UI.message(alert,ns(title))
+    UI.detail(alert,ns(detail))
+    let _ = UI.button(alert,ns(ok))
+    let _ = UI.button(alert,ns("Cancel"))
+    let inputs: Vec<Obj> = []
+    if !fields.is_empty() {
+        let holder = UI.view(Mac.alloc(UI.views()),rect(0.0,0.0,340.0,fields.len().to_f64()*34.0))
+        defer Mac.release(holder)
+        for i in 0..fields.len() {
+            let cls = if secure && i+1 == fields.len() { UI.secrets() } else { UI.fields() }
+            let field = UI.view(Mac.alloc(cls),rect(0.0,(fields.len()-1-i).to_f64()*34.0,340.0,26.0))
+            UI.placeholder(field,ns(fields[i]))
+            UI.add_view(holder,field)
+            inputs.push(field)
+            Mac.release(field)
+        }
+        UI.accessory(alert,holder)
+        let _ = UI.focus(UI.alert_window(alert),inputs[0])
+    }
+    if UI.modal(alert) != 1000 { return .None }
+    let values: Vec<str> = []
+    for field in inputs { values.push(string_of(UI.read(field))) }
+    .Some(values)
+}
+
+priv fn app_menu(app: Obj) needs { Mac,UI } {
+    let bar = UI.menu(Mac.alloc(UI.menus()),ns(""))
+    defer Mac.release(bar)
+    for name in ["Lifeline","Edit","Window"] {
+        let menu = UI.menu(Mac.alloc(UI.menus()),ns(name))
+        defer Mac.release(menu)
+        UI.submenu(UI.item(bar,ns(name),0,ns("")),menu)
+        let items: Vec<str> = match name {
+            "Lifeline" => ["Hide Lifeline|hide:|h","Quit Lifeline|performClose:|q"],
+            "Edit" => ["Undo|undo:|z","Cut|cut:|x","Copy|copy:|c","Paste|paste:|v","Select All|selectAll:|a"],
+            _ => ["Minimize|performMiniaturize:|m","Close Window|performClose:|w"],
+        }
+        for item in items {
+            let parts = item.split("|")
+            let _ = UI.item(menu,ns(parts[0]),UI.selector(ns(parts[1])),ns(parts[2]))
+        }
+    }
+    UI.set_menu(app,bar)
+}
+
+priv fn create_window() -> Desktop needs { Mac,UI } {
+    let app = UI.app(UI.apps())
+    let _ = UI.policy(app,0)
+    UI.appearance(app,UI.named(UI.appearances(),ns("NSAppearanceNameDarkAqua")))
+    app_menu(app)
+    UI.launch(app)
+    let w = 1220.0
+    let h = 782.0
+    if UI.monitor(UI.screens()) is .Some(display) {
+        let screen = UI.desktop(display)
+        w = std.f64.min(w,screen.w-36.0)
+        h = std.f64.min(h,screen.h-32.0)
+    }
+    let win = UI.window(Mac.alloc(UI.windows()),rect(0.0,0.0,w,h),32783,2,false)
+    UI.release_close(win,false)
+    UI.title(win,ns("Lifeline"))
+    UI.title_mode(win,1)
+    UI.transparent(win,true)
+    UI.motion(win,true)
+    UI.movable(win,true)
+    UI.min_size(win,Extent { w: 860.0,h: 550.0 })
+    UI.center(win)
+    let view = UI.content(win)
+    UI.backing(view,true)
+    let root = UI.root(view)
+    UI.bg(root,color(0x121113))
+    Desktop { app,window: win, root,w,h,scale: UI.scale(win) }
+}

@@ -1,0 +1,147 @@
+namespace lifeline
+
+priv enum Event {
+    Online(Session,Status,u64)
+    Offline(str)
+    Video(Vec<u8>,u64)
+    Signal(bool)
+    Usb(bool)
+    Latency(u64)
+}
+priv enum Wire { Stop, Input(Vec<u8>,u64,u64), Release }
+priv linear struct Feed {
+    host: str, secret: str, commands: std.sync.Channel<Wire>, output: std.sync.Sink<Event>
+}
+priv linear struct Link {
+    command: std.sync.Sink<Wire>, events: std.sync.Channel<Event>, thread: std.sys.Thread<()>
+}
+
+priv fn open_link(host: str, secret: str) -> Link needs { Mac,Network,std.sys.Threads,std.sys.Clock,std.sys.Random } fails { Error } {
+    let events = std.sync.Channel.new<Event>(36)
+    let commands = std.sync.Channel.unbounded<Wire>()
+    let command = commands.sink()
+    let args = Feed { host: host.clone(), secret: secret.clone(), commands: move commands, output: events.sink() }
+    let started = std.sys.Thread.spawn(move args, std.sys.Thread.Options { name: .Some("lifeline.stream") }) { move arg => stream_worker(move arg) }
+    match move started {
+        .Ok(thread) => Link { command: move command, events: move events, thread: move thread },
+        .Err(e) => {
+            drop_feed(move e.arg)
+            std.sync.Sink.release(move command)
+            std.sync.Channel.release(move events)
+            fail Error { message: "Failed to start stream worker" }
+        },
+    }
+}
+
+priv fn drop_feed(move feed: Feed) {
+    let Feed { commands,output,.. } = move feed
+    std.sync.Channel.release(move commands)
+    std.sync.Sink.release(move output)
+}
+
+priv fn disconnect(move link: Link) {
+    let Link { command, events, thread } = move link
+    std.sync.Channel.close(events)
+    let _ = command.try_send(.Stop)
+    std.sync.Sink.release(move command)
+    std.sys.Thread.join(move thread)
+    std.sync.Channel.release(move events)
+}
+
+priv fn stream_worker(move f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Random } {
+    defer drop_feed(move f)
+    let delay: u64 = 500
+    loop {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let started = now()
+        let result = try stream(f)
+        if result is .Ok(_) { return }
+        if result is .Err(err) {
+            if f.output.send(.Offline(err.message.clone())) is .Err(_) { return }
+            if f.secret.is_empty() || err.message.contains("Login") || err.message.contains("auth/login") || err.message.contains("two-step") { return }
+        }
+        if now()-started > 10000 { delay = 500 }
+        let until = now()+delay
+        while now() < until {
+            if f.commands.recv_timeout(100000000) is .Ok(.Stop) { return }
+        }
+        delay = std.num.min(8000u64,delay*2)
+    }
+}
+
+priv fn report_state(out: std.sync.Sink<Event>, raw: [u8]) {
+    let root = std.json.Cursor.new(raw)
+    let kind = root.str_or("event_type","") ?? ""
+    let .Ok(event) = try root.field("event") else { return }
+    if kind == "hid" && (event.opt_bool("connected") ?? .None) is .Some(usb) { let _ = out.try_send(.Usb(usb)) }
+    if kind != "streamer" { return }
+    if (event.opt_field("streamer") ?? .None) is .Some(st) {
+        let resolution = if (st.opt_field("source") ?? .None) is .Some(src) { src.str_or("real_resolution","") ?? "" } else { "" }
+        if resolution == "no_signal" {
+            let _ = out.try_send(.Signal(false))
+            return
+        }
+        if (st.opt_field("hdmi") ?? .None) is .Some(hdmi) && (hdmi.opt_bool("signal") ?? .None) is .Some(live) {
+            let _ = out.try_send(.Signal(live))
+        } else if !resolution.is_empty() { let _ = out.try_send(.Signal(true)) }
+    }
+}
+
+priv fn stream(f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Random } fails { Error } {
+    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return } }
+    let s = login(f.host,f.secret)?
+    defer s.logout()
+    let control = s.socket("ws?stream=1")?
+    defer control.close()
+    let media = s.socket("media/ws")?
+    defer media.close()
+    let status = s.status(false)?
+    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return } }
+    let connection = std.sys.Clock.now()
+    if f.output.send(.Online(s.clone(),status,connection)) is .Err(_) { return }
+    let ping: u64 = 0
+    let alive = now()
+    let sync = false
+    let down: Vec<Vec<u8>> = []
+    defer release_remote(control,mut down)
+    loop {
+        let t = now()
+        let busy = false
+        while f.commands.try_recv() is .Ok(command) {
+            match command {
+                .Stop => return,
+                .Release => { release_remote(control,mut down) },
+                .Input(bytes,when,source) => {
+                    if source != connection { continue }
+                    if when+200 < now() { fail Error { message: "Input queue stalled" } }
+                    if track(mut down,bytes) { control.send(2,bytes)? }
+                },
+            }
+        }
+        if t-ping >= 1000 {
+            ping = t
+            media.send(2,[0u8])?
+            control.send(1,r#"{"event_type":"ping","event":{}}"#)?
+        }
+        if t > alive+6000 { fail Error { message: "Video heartbeat lost" } }
+        if control.next()? is .Some(event) {
+            busy = true
+            if event.opcode == 1 { report_state(f.output,event.payload) }
+        }
+        if media.next()? is .Some(frame) {
+            busy = true
+            if frame.opcode == 1 && (std.text.from_utf8(frame.payload) ?? "").contains("h264") {
+                media.send(1,r#"{"event_type":"start","event":{"type":"video","format":"h264"}}"#)?
+            } else if frame.opcode == 2 && !frame.payload.is_empty() {
+                alive = t
+                if frame.payload[0] == 255 { let _ = f.output.try_send(.Latency(t-ping)) }
+                if frame.payload[0] == 1 && frame.payload.len() > 2 {
+                    if frame.payload[1] != 0 { sync = true }
+                    if sync && f.output.try_send(.Video(move frame.payload,t)) is .Err(_) { sync = false }
+                }
+            }
+        }
+        if !busy { pause(2) }
+    }
+}

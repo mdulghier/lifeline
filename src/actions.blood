@@ -1,0 +1,92 @@
+namespace lifeline
+
+@derive(std.Json)
+pub struct Status { signal: Option<bool>, resolution: str, usb: bool, media: Option<str> }
+
+priv fn parse_status(video: [u8], hid: [u8], msd: [u8]) -> Status fails { std.json.Bad } {
+    let usb = std.json.Cursor.new(hid).field("result")?.field("connected")?.as_bool()?
+    let drive = std.json.Cursor.new(msd).field("result")?.opt_field("drive")?
+    let media: Option<str> = .None
+    if drive is .Some(d) && d.bool_or("connected",false)? {
+        media = .Some(d.field("image")?.field("name")?.as_str()?)
+    }
+    let result = Status { signal: .None, resolution: "", usb, media }
+    if std.json.Cursor.new(video).field("result")?.opt_field("streamer")? is .Some(v) {
+        if v.opt_field("source")? is .Some(source) { result.resolution = source.str_or("real_resolution","")? }
+        if v.opt_field("hdmi")? is .Some(hdmi) { result.signal = hdmi.opt_bool("signal")? }
+        if result.resolution == "no_signal" { result.signal = .Some(false) }
+        else if result.signal.is_none() && !result.resolution.is_empty() { result.signal = .Some(true) }
+    }
+    result
+}
+
+pub fn Session.status(s: Session, wait: bool = true) -> Status needs { Mac,Network,std.sys.Clock } fails { Error } {
+    let hid = s.http("hid")?
+    let msd = s.http("msd")?
+    // The streamer can be absent while the first viewer wakes the HDMI capture.
+    let deadline = now()+2200
+    loop {
+        let video = s.http("streamer")?
+        let state = parse_status(video.data,hid.data,msd.data) catch { _ => fail Error { message: "Invalid Comet status" } }
+        if !wait || state.signal.is_some() || now() >= deadline { return state }
+        pause(150)
+    }
+}
+
+pub fn Session.snapshot(s: Session) -> Vec<u8> needs { Mac,Network,std.sys.Clock } fails { Error } {
+    for i in 0..16 {
+        let r = try s.http("streamer/snapshot")
+        if r is .Ok(response) {
+            let jpeg = response.data
+            let n = jpeg.len()
+            if n > 4 && jpeg[0] == 255 && jpeg[1] == 216 && jpeg[n-2] == 255 && jpeg[n-1] == 217 { return jpeg.clone() }
+        } else if r is .Err(err) && !err.message.ends_with("503") && !err.message.ends_with("502") { fail err.clone() }
+        if i < 15 { pause(170) }
+    }
+    fail Error { message: "No fresh frame. Check HDMI signal." }
+}
+
+pub fn Session.change(s: Session, path: str, data: str = "", content: str = "application/x-www-form-urlencoded") needs { Mac,Network,std.sys.Clock } fails { Error } {
+    let raw = s.http(path,true,data,content)?
+    if !(std.json.Cursor.new(raw.data).bool_or("ok",false) ?? false) { fail Error { message: "Comet rejected the change" } }
+}
+
+priv fn paste_text(raw: str) -> str fails { Error } {
+    let s = raw.replace("\r\n","\n").replace("\r","\n")
+    while s.ends_with("\n") { s = s[0..s.len()-1].clone() }
+    if s.is_empty() || s.len() > 8192 { fail Error { message: "Paste 1 to 8192 bytes at a time" } }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b != 9 && b != 10 && (b < 32 || b > 126) { fail Error { message: "Unsupported character for USB typing" } }
+    }
+    s
+}
+
+priv fn screenshot_png(raw: [u8]) -> Vec<u8> fails { Error } {
+    let img = decode_frame(raw)?
+    image.png_encode(img) catch { _ => fail Error { message: "Cannot encode PNG" } }
+}
+
+priv fn image_file(raw: [u8], path: str) needs { std.sys.Fs } fails { Error } {
+    if std.text.ascii_lower_str(path).ends_with(".png") { save_file(path,screenshot_png(raw)?)? }
+    else { save_file(path,raw)? }
+}
+
+pub fn Session.mount(s: Session, name: str) needs { Mac,Network,std.sys.Clock } fails { Error } {
+    if !safe_name(name,"._-") || !std.text.ascii_lower_str(name).ends_with(".iso") { fail Error { message: "Choose an ISO already stored on the Comet" } }
+    let msd = s.http("msd")?
+    let ok = try {
+        let result = std.json.Cursor.new(msd.data).field("result")?
+        !result.field("drive")?.field("connected")?.as_bool()? &&
+            result.field("storage")?.field("images")?.field(name)?.field("complete")?.as_bool()?
+    } catch { _ => fail Error { message: "Cannot verify a complete ISO on this Comet" } }
+    if !ok { fail Error { message: "Eject existing media and check the ISO name" } }
+    s.change("msd/set_params?image=$name&cdrom=1&rw=0")?
+    s.change("msd/set_connected?connected=1")?
+}
+
+pub fn Session.mode(s: Session, value: str) needs { Mac,Network,std.sys.Clock } fails { Error } {
+    let data = preset(value)?
+    let form = "--Lifeline\r\nContent-Disposition: form-data; name=\"edid\"\r\n\r\n$data\r\n--Lifeline--\r\n"
+    s.change("upgrade/edid",form,"multipart/form-data; boundary=Lifeline")?
+}

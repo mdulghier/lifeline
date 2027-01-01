@@ -1,0 +1,153 @@
+namespace lifeline
+
+priv fn invoke(mut d: Desktop,links: [Link],mut tasks: Tasks,cmd: str,index: u64 = 0)
+    needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
+    action(mut d,links,mut tasks,cmd,index) catch { Error { message } => notify(mut d,message) }
+}
+
+priv fn handle(mut d: Desktop,links: [Link],mut tasks: Tasks,e: Obj) -> bool
+    needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
+    let kind = UI.kind(e)
+    let i = d.active
+    if !(UI.event_window(e) is .Some(win) && win == d.window) { return false }
+    if d.held && (!UI.key_window(d.window) || now() > d.tiles[i].last+1200) { release_input(mut d,links) }
+    if kind == 10 || kind == 11 || kind == 12 {
+        let code = UI.code(e)
+        let flags = UI.flags(e)
+        let cmd = (flags & 1048576) != 0
+        let ctrl = (flags & 262144) != 0
+        let shift = (flags & 131072) != 0
+        if kind == 12 && code == 54 {
+            if (flags & 16) != 0 {
+                release_input(mut d,links)
+                d.right_at = now()
+            } else {
+                if d.peek { d.wall = false; d.peek = false; d.dirty = true }
+                d.right_at = 0
+            }
+            return true
+        }
+        if kind == 10 && cmd {
+            if UI.repeat_key(e) { return true }
+            let key = hid(code)
+            if code == 12 { d.quit = true; return true }
+            if code == 13 { d.quit = true; return true }
+            if code == 40 { invoke(mut d,links,mut tasks,"palette"); return true }
+            if code == 45 { invoke(mut d,links,mut tasks,if shift { "once" } else { "add" }); return true }
+            if key.starts_with("Digit") {
+                let number = std.num.parse_u64(key[5..key.len()]) ?? 0
+                d.right_at = 0
+                d.peek = false
+                if number == 0 { invoke(mut d,links,mut tasks,"wall") }
+                else if number <= d.tiles.len() { invoke(mut d,links,mut tasks,"select",number-1) }
+                return true
+            }
+            if ctrl {
+                let act = match code {
+                    35 => if d.tiles.is_empty() { "opconnect" } else { "optype" },
+                    9 => "paste", 1 => if shift { "copyimage" } else { "capture" }, 51 => "cad", 3 => "full", _ => "",
+                }
+                if !act.is_empty() { invoke(mut d,links,mut tasks,act); return true }
+            }
+            return false
+        }
+        if !d.menu.is_empty() {
+            if kind != 10 { return true }
+            let count = d.options.len()
+            if code == 53 { d.menu = "" }
+            else if code == 36 && count > 0 { let cursor = d.choice; invoke(mut d,links,mut tasks,"choose",cursor) }
+            else if code == 125 && count > 0 { d.choice = (d.choice+1)%count }
+            else if code == 126 && count > 0 { d.choice = (d.choice+count-1)%count }
+            else if code == 51 {
+                if !d.query.is_empty() {
+                    let end = d.query.floor_char_boundary(d.query.len()-1)
+                    d.query = d.query[0..end].clone()
+                    d.choice = 0
+                }
+            } else if UI.chars_full(e) is .Some(c) && d.query.len() < 140 {
+                let text = string_of(c)
+                if !text.is_empty() && text.byte(0) >= 32 { d.query.push(text); d.choice = 0 }
+            }
+            d.dirty = true
+            return true
+        }
+        if d.tiles.is_empty() { return false }
+        if d.history > 0 && kind == 10 {
+            if code == 123 { d.history = std.num.min(d.history+1,d.tiles[i].history.len()) }
+            if code == 124 || code == 53 || code == 36 { d.history = if code == 124 { d.history-1 } else { 0u64 } }
+            d.dirty = true
+            return true
+        }
+        if !d.held {
+            if kind == 10 && code == 36 && !d.wall { invoke(mut d,links,mut tasks,"screen"); return true }
+            return false
+        }
+        if code == 55 { return true }
+        let key = hid(code)
+        if key.is_empty() || (kind == 10 && UI.repeat_key(e)) { return true }
+        let down = if kind == 12 { modifier(code,flags) } else { kind == 10 }
+        if !cmd || !down { transmit(d,links,binary_key(1,key,down)) }
+        return true
+    }
+    if kind != 1 && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 7 &&
+        kind != 22 && kind != 25 && kind != 26 && kind != 27 { return false }
+    let pos = UI.location(e)
+    let p = Point { x:pos.x,y:d.h-pos.y }
+    if kind == 5 {
+        let hovered = ""
+        for item in d.hits {
+            if inside(item.area,p) {
+                if item.action != "screen" && item.action != "select" { hovered = item.action.clone() }
+                break
+            }
+        }
+        if hovered != d.hover {
+            d.hover = hovered
+            d.dirty = true
+            let hint = match d.hover {
+                "optype" => "Type password from 1Password  ⌃⌘P",
+                "focus" => "Focus", "wall" => "Overview  ⌘0", "add" => "Add a machine  ⌘N",
+                "full" => "Full screen  ⌃⌘F", "machines" => "Manage machines", _ => "",
+            }
+            UI.tooltip(UI.content(d.window),if hint.is_empty() { .None } else { .Some(ns(hint)) })
+        }
+    }
+    let up = kind == 2 || kind == 4 || kind == 26
+    let mask = if kind <= 2 { 1u64 } else if kind <= 4 { 2u64 } else { 4u64 }
+    if up && (d.buttons & mask) == 0 { return false }
+    if !up && p.y < 53.0 && p.x < 94.0 { return false }
+    if !d.menu.is_empty() && kind == 22 {
+        if UI.wheel(e) < 0.0 && d.choice+1 < d.options.len() { d.choice += 1 }
+        else if UI.wheel(e) > 0.0 && d.choice > 0 { d.choice -= 1 }
+        d.dirty = true
+        return true
+    }
+    if d.held && (inside(d.surface,p) && p.y >= 103.0 && p.y < d.h-49.0 && p.x > std.num.clamp(d.w*0.181,166.0,252.0)+18.0 && p.x < d.w-18.0 ||
+        kind == 2 || kind == 4 || kind == 26) {
+        if !d.tiles[i].relative {
+            transmit(d,links,absolute(p,d.surface))
+        } else if kind == 5 || kind == 6 || kind == 7 || kind == 27 {
+            transmit(d,links,[4u8,0u8,delta(UI.dx(e)),delta(UI.dy(e))])
+        }
+        if kind == 22 {
+            let wheel = UI.wheel(e)
+            if wheel != 0.0 { transmit(d,links,[5u8,0u8,0u8,if wheel > 0.0 { 1u8 } else { 255u8 }]) }
+        } else if kind == 1 || kind == 2 || kind == 3 || kind == 4 || kind == 25 || kind == 26 {
+            let name = if kind <= 2 { "left" } else if kind <= 4 { "right" } else { "middle" }
+            if up { d.buttons -= mask } else { d.buttons = d.buttons | mask }
+            transmit(d,links,binary_key(2,name,!up))
+        }
+        return true
+    }
+    if kind != 1 { return false }
+    for hitbox in d.hits {
+        if inside(hitbox.area,p) {
+            let id = hitbox.index
+            let act = hitbox.action.clone()
+            invoke(mut d,links,mut tasks,act,id)
+            return true
+        }
+    }
+    if !d.menu.is_empty() { d.menu = ""; d.dirty = true; return true }
+    false
+}

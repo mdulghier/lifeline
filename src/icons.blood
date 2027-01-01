@@ -1,0 +1,101 @@
+namespace lifeline
+
+// A 16-point grid with half-point stroke centers keeps odd-pixel strokes
+// sharp on both standard and Retina displays. Paths use Quartz coordinates.
+priv fn point(x: f64,y: f64) -> Point { Point { x,y } }
+
+priv fn segment(p: Obj,x: f64,y: f64,x2: f64,y2: f64) needs { UI } {
+    UI.start(p,point(x,y))
+    UI.line(p,point(x2,y2))
+}
+
+priv fn symbol(v: Surface,b: BoxRect,name: str,ink: u64) needs { Mac,UI } {
+    let path = UI.path(UI.paths())
+    match name {
+        "focus" => {
+            UI.outline(path,rect(1.5,1.5,13.0,13.0),2.0,2.0)
+            segment(path,6.5,1.5,6.5,14.5)
+        },
+        "wall" => {
+            for x in [1.5f64,9.5] {
+                for y in [1.5f64,9.5] { UI.outline(path,rect(x,y,5.0,5.0),0.7,0.7) }
+            }
+        },
+        "add" => {
+            segment(path,2.5,7.5,12.5,7.5)
+            segment(path,7.5,2.5,7.5,12.5)
+        },
+        "search" => {
+            UI.oval(path,rect(1.5,4.5,10.0,10.0))
+            segment(path,10.5,5.5,14.5,1.5)
+        },
+        "optype" => {
+            UI.oval(path,rect(7.5,7.5,7.0,7.0))
+            segment(path,8.5,8.5,1.5,1.5)
+            segment(path,2.5,2.5,4.0,1.0)
+            segment(path,4.5,4.5,6.0,3.0)
+        },
+        "paste" => {
+            UI.outline(path,rect(4.5,11.5,6.0,3.0),1.0,1.0)
+            segment(path,4.5,13.5,2.5,13.5)
+            UI.line(path,point(2.5,1.5))
+            UI.line(path,point(12.5,1.5))
+            UI.line(path,point(12.5,4.5))
+            segment(path,10.5,13.5,12.5,13.5)
+            UI.line(path,point(12.5,10.5))
+            segment(path,7.5,7.5,15.0,7.5)
+            segment(path,9.5,9.5,7.5,7.5)
+            UI.line(path,point(9.5,5.5))
+        },
+        "keys" => {
+            UI.outline(path,rect(0.5,2.5,15.0,11.0),2.0,2.0)
+            for x in [3.5f64,6.5,9.5,12.5] {
+                for y in [8.0f64,10.5] { segment(path,x,y,x+0.15,y) }
+            }
+            segment(path,5.5,5.5,10.5,5.5)
+        },
+        "capture" => {
+            segment(path,1.5,2.5,14.5,2.5)
+            for p in [point(14.5,11.5),point(11.5,11.5),point(10.0,13.5),point(6.0,13.5),point(4.5,11.5),point(1.5,11.5),point(1.5,2.5)] {
+                UI.line(path,p)
+            }
+            UI.oval(path,rect(5.5,4.5,5.0,5.0))
+        },
+        "media" => {
+            UI.oval(path,rect(1.5,1.5,13.0,13.0))
+            UI.oval(path,rect(6.0,6.0,4.0,4.0))
+            UI.start(path,point(4.0,8.5))
+            UI.curve(path,point(7.5,12.0),point(4.2,10.5),point(5.8,11.8))
+        },
+        "watch" => {
+            UI.start(path,point(0.8,8.0))
+            UI.curve(path,point(15.2,8.0),point(4.3,14.6),point(11.7,14.6))
+            UI.curve(path,point(0.8,8.0),point(11.7,1.4),point(4.3,1.4))
+            UI.oval(path,rect(6.0,6.0,4.0,4.0))
+        },
+        "display" => {
+            UI.outline(path,rect(1.5,4.5,13.0,10.0),1.2,1.2)
+            segment(path,7.5,4.5,7.5,1.5)
+            segment(path,4.5,1.5,10.5,1.5)
+        },
+        "full" => {
+            for x in [1.5f64,14.5] {
+                for y in [1.5f64,14.5] {
+                    segment(path,if x < 8.0 { x+4.0 } else { x-4.0 },y,x,y)
+                    UI.line(path,point(x,if y < 8.0 { y+4.0 } else { y-4.0 }))
+                }
+            }
+        },
+        _ => return,
+    }
+    let node = UI.layer(UI.shapes())
+    UI.density(node,v.scale)
+    UI.frame(node,flipped(v,rect(b.x+(b.w-16.0)/2.0,b.y+(b.h-16.0)/2.0,16.0,16.0)))
+    UI.shape(node,UI.cg_path(path))
+    UI.fill(node,color(0,0.0))
+    UI.stroke(node,color(ink))
+    UI.cap(node,ns("round"))
+    UI.join(node,ns("round"))
+    UI.width(node,if v.scale >= 2.0 { 1.5 } else { 1.0 })
+    UI.add(v.layer,node)
+}

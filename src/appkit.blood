@@ -1,0 +1,200 @@
+namespace lifeline
+
+@repr(C)
+@derive(Copy)
+pub struct Point { x: f64, y: f64 }
+@repr(C)
+@derive(Copy)
+pub struct Extent { w: f64, h: f64 }
+
+pub extern service UI {
+    @objc_class("NSMenu") fn menus() -> Obj;
+    @objc("initWithTitle:") fn menu(obj: Obj,title: Obj) -> Obj;
+    @objc("setMainMenu:") fn set_menu(app: Obj,bar: Obj);
+    @objc("addItemWithTitle:action:keyEquivalent:") fn item(menu: Obj,title: Obj,selector: u64,key: Obj) -> Obj;
+    @objc("setSubmenu:") fn submenu(item: Obj,menu: Obj);
+    fn selector(name: Obj) -> u64 = "NSSelectorFromString";
+    @objc("imageNamed:") fn named_image(cls: Obj,name: Obj) -> Option<Obj>;
+    fn source(bytes: Obj, options: u64) -> Option<Obj> = "CGImageSourceCreateWithData";
+    fn decode(source: Obj, index: u64, options: u64) -> Option<Obj> = "CGImageSourceCreateImageAtIndex";
+    @objc("setContentsGravity:") fn gravity(o: Obj,v: Obj);
+    @objc_class("NSView") fn views() -> Obj;
+    @objc("addSubview:") fn add_view(o: Obj,v: Obj);
+    @objc_class("NSApplication") fn apps() -> Obj;
+    @objc_class("NSWindow") fn windows() -> Obj;
+    @objc_class("NSFont") fn fonts() -> Obj;
+    @objc_class("NSColor") fn colors() -> Obj;
+    @objc_class("CALayer") fn layers() -> Obj;
+    @objc_class("CATextLayer") fn texts() -> Obj;
+    @objc_class("CATransaction") fn transactions() -> Obj;
+    @objc_class("NSDate") fn dates() -> Obj;
+    @objc_class("NSAlert") fn alerts() -> Obj;
+    @objc_class("NSTextField") fn fields() -> Obj;
+    @objc_class("NSSecureTextField") fn secrets() -> Obj;
+    @objc_class("NSPasteboard") fn boards() -> Obj;
+    @objc_class("NSAppearance") fn appearances() -> Obj;
+    @objc_class("NSImage") fn images() -> Obj;
+    @objc_class("NSBitmapImageRep") fn bitmaps() -> Obj;
+    @objc_class("NSScreen") fn screens() -> Obj;
+    @objc("sharedApplication") fn app(o: Obj) -> Obj;
+    @objc("setActivationPolicy:") fn policy(o: Obj, v0: i64) -> bool;
+    @objc("setAppearance:") fn appearance(o: Obj, v0: Obj);
+    @objc("appearanceNamed:") fn named(o: Obj, v0: Obj) -> Obj;
+    @objc("activateIgnoringOtherApps:") fn activate(o: Obj, v0: bool);
+    @objc("finishLaunching") fn launch(o: Obj);
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window(o: Obj, move v0: BoxRect, v1: u64, v2: u64, v3: bool) -> Obj;
+    @objc("setReleasedWhenClosed:") fn release_close(o: Obj, v0: bool);
+    @objc("setTitle:") fn title(o: Obj, v0: Obj);
+    @objc("setTitleVisibility:") fn title_mode(o: Obj, v0: i64);
+    @objc("setTitlebarAppearsTransparent:") fn transparent(o: Obj, v0: bool);
+    @objc("setMovableByWindowBackground:") fn movable(o: Obj, v0: bool);
+    @objc("setAcceptsMouseMovedEvents:") fn motion(o: Obj, v0: bool);
+    @objc("setMinSize:") fn min_size(o: Obj, move v0: Extent);
+    @objc("center") fn center(o: Obj);
+    @objc("makeKeyAndOrderFront:") fn show(o: Obj, v0: u64);
+    @objc("isVisible") fn visible(o: Obj) -> bool;
+    @objc("isMiniaturized") fn minimized(o: Obj) -> bool;
+    @objc("isHidden") fn hidden(o: Obj) -> bool;
+    @objc("isKeyWindow") fn key_window(o: Obj) -> bool;
+    @objc("contentView") fn content(o: Obj) -> Obj;
+    @objc("bounds") fn bounds(o: Obj) -> BoxRect;
+    @objc("backingScaleFactor") fn scale(o: Obj) -> f64;
+    @objc("setWantsLayer:") fn backing(o: Obj, v0: bool);
+    @objc("layer") fn root(o: Obj) -> Obj;
+    @objc("makeFirstResponder:") fn focus(o: Obj, v0: Obj) -> bool;
+    @objc("toggleFullScreen:") fn full(o: Obj, v0: u64);
+    @objc("orderOut:") fn hide(o: Obj, v0: u64);
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(o: Obj, v0: u64, v1: Obj, v2: Obj, v3: bool) -> Option<Obj>;
+    @objc("sendEvent:") fn send(o: Obj, v0: Obj);
+    @objc("updateWindows") fn update(o: Obj);
+    @objc("dateWithTimeIntervalSinceNow:") fn date(o: Obj, v0: f64) -> Obj;
+    @objc_class("NSEvent") fn events() -> Obj;
+    @objc("windowNumber") fn number(window: Obj) -> i64;
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn keyboard(cls: Obj,kind: u64,move location: Point,flags: u64,time: f64,window: i64,context: u64,chars: Obj,plain: Obj,repeated: bool,code: u16) -> Obj;
+    @objc("type") fn kind(o: Obj) -> u64;
+    @objc("window") fn event_window(o: Obj) -> Option<Obj>;
+    @objc("modifierFlags") fn flags(o: Obj) -> u64;
+    @objc("keyCode") fn code(o: Obj) -> u16;
+    @objc("charactersIgnoringModifiers") fn chars(o: Obj) -> Option<Obj>;
+    @objc("characters") fn chars_full(o: Obj) -> Option<Obj>;
+    @objc("isARepeat") fn repeat_key(o: Obj) -> bool;
+    @objc("locationInWindow") fn location(o: Obj) -> Point;
+    @objc("deltaX") fn dx(o: Obj) -> f64;
+    @objc("deltaY") fn dy(o: Obj) -> f64;
+    @objc("scrollingDeltaY") fn wheel(o: Obj) -> f64;
+    @objc("begin") fn begin(o: Obj);
+    @objc("commit") fn commit(o: Obj);
+    @objc("setDisableActions:") fn disable(o: Obj, v0: bool);
+    @objc("layer") fn layer(o: Obj) -> Obj;
+    @objc("setFrame:") fn frame(o: Obj, move v0: BoxRect);
+    @objc("setCornerRadius:") fn radius(o: Obj, v0: f64);
+    @objc("setBorderWidth:") fn border(o: Obj, v0: f64);
+    @objc("setBorderColor:") fn border_color(o: Obj, v0: Obj);
+    @objc("setMasksToBounds:") fn clip(o: Obj, v0: bool);
+    @objc("setOpacity:") fn opacity(o: Obj, v0: f32);
+    @objc("setContentsScale:") fn density(o: Obj, v0: f64);
+    @objc("addSublayer:") fn add(o: Obj, v0: Obj);
+    @objc("removeFromSuperlayer") fn remove(o: Obj);
+    @objc("setString:") fn text(o: Obj, v0: Obj);
+    @objc("setAlignmentMode:") fn align(o: Obj, v0: Obj);
+    @objc("setTruncationMode:") fn truncate(o: Obj, v0: Obj);
+    @objc("setFont:") fn font(o: Obj, v0: Obj);
+    @objc("setFontSize:") fn font_size(o: Obj, v0: f64);
+    @objc("setForegroundColor:") fn ink(o: Obj, v0: Obj);
+    @objc("setBackgroundColor:") fn bg(o: Obj, v0: Obj);
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn rgb(o: Obj, v0: f64, v1: f64, v2: f64, v3: f64) -> Obj;
+    @objc("CGColor") fn cg(o: Obj) -> Obj;
+    @objc("systemFontOfSize:weight:") fn sf(o: Obj, v0: f64, v1: f64) -> Obj;
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(o: Obj, v0: f64, v1: f64) -> Obj;
+    @objc("setMessageText:") fn message(o: Obj, v0: Obj);
+    @objc("setInformativeText:") fn detail(o: Obj, v0: Obj);
+    @objc("addButtonWithTitle:") fn button(o: Obj, v0: Obj) -> Obj;
+    @objc("setAccessoryView:") fn accessory(o: Obj, v0: Obj);
+    @objc("initWithFrame:") fn view(o: Obj, move v0: BoxRect) -> Obj;
+    @objc("setPlaceholderString:") fn placeholder(o: Obj, v0: Obj);
+    @objc("setStringValue:") fn value(o: Obj, v0: Obj);
+    @objc("stringValue") fn read(o: Obj) -> Obj;
+    @objc("runModal") fn modal(o: Obj) -> i64;
+    @objc("window") fn alert_window(o: Obj) -> Obj;
+    @objc("generalPasteboard") fn pasteboard(o: Obj) -> Obj;
+    @objc("stringForType:") fn paste(o: Obj, v0: Obj) -> Option<Obj>;
+    @objc("clearContents") fn wipe(o: Obj) -> i64;
+    @objc("setString:forType:") fn set_text(o: Obj, v0: Obj, v1: Obj) -> bool;
+    @objc("setData:forType:") fn set_data(o: Obj, v0: Obj, v1: Obj) -> bool;
+    @objc("requestUserAttention:") fn attention(o: Obj, v0: i64) -> i64;
+    @objc("mainScreen") fn monitor(o: Obj) -> Option<Obj>;
+    @objc("visibleFrame") fn desktop(o: Obj) -> BoxRect;
+    @objc("setToolTip:") fn tooltip(view: Obj,text: Option<Obj>);
+    @objc_class("CAShapeLayer") fn shapes() -> Obj;
+    @objc_class("NSBezierPath") fn paths() -> Obj;
+    @objc("bezierPath") fn path(cls: Obj) -> Obj;
+    @objc("appendBezierPathWithRoundedRect:xRadius:yRadius:") fn outline(path: Obj,move b: BoxRect,x: f64,y: f64);
+    @objc("appendBezierPathWithOvalInRect:") fn oval(path: Obj,move b: BoxRect);
+    @objc("moveToPoint:") fn start(path: Obj,move pt: Point);
+    @objc("lineToPoint:") fn line(path: Obj,move pt: Point);
+    @objc("curveToPoint:controlPoint1:controlPoint2:") fn curve(path: Obj,move end: Point,move a: Point,move b: Point);
+    @objc("CGPath") fn cg_path(path: Obj) -> Obj;
+    @objc("setPath:") fn shape(layer: Obj,path: Obj);
+    @objc("setStrokeColor:") fn stroke(layer: Obj,color: Obj);
+    @objc("setFillColor:") fn fill(layer: Obj,color: Obj);
+    @objc("setLineWidth:") fn width(layer: Obj,w: f64);
+    @objc("setLineCap:") fn cap(layer: Obj,style: Obj);
+    @objc("setLineJoin:") fn join(layer: Obj,style: Obj);
+    @objc("setContents:") fn contents(o: Obj, v0: Obj);
+    @objc("CGImageForProposedRect:context:hints:") fn cg_image(o: Obj, v0: u64, v1: u64, v2: u64) -> Option<Obj>;
+    @objc("bitmapImageRepForCachingDisplayInRect:") fn cache(o: Obj, move v0: BoxRect) -> Option<Obj>;
+    @objc("cacheDisplayInRect:toBitmapImageRep:") fn render(o: Obj, move v0: BoxRect, v1: Obj);
+    @objc("representationUsingType:properties:") fn encode(o: Obj, v0: u64, v1: Obj) -> Option<Obj>;
+}
+
+
+pub extern service Render {
+    fn space() -> Obj = "CGColorSpaceCreateDeviceRGB";
+    fn context(pixels: u64,w: u64,h: u64,bits: u64,row: u64,space: Obj,flags: u32) -> Obj = "CGBitmapContextCreate";
+    fn scale(ctx: Obj,x: f64,y: f64) = "CGContextScaleCTM";
+    fn image(ctx: Obj) -> Obj = "CGBitmapContextCreateImage";
+    @objc("renderInContext:") fn draw(obj: Obj,ctx: Obj);
+    @objc("initWithCGImage:") fn bitmap(obj: Obj,img: Obj) -> Obj;
+}
+
+priv fn draw_png(d: Desktop,path: str) needs { Mac,UI,Render,std.sys.Fs } fails { Error } {
+    let space = Render.space()
+    defer Mac.free(space)
+    let w = std.f64.round(d.w*d.scale).to_u64()
+    let h = std.f64.round(d.h*d.scale).to_u64()
+    let ctx = Render.context(0,w,h,8,w*4,space,1)
+    defer Mac.free(ctx)
+    Render.scale(ctx,d.scale,d.scale)
+    Render.draw(d.root,ctx)
+    let image_ref = Render.image(ctx)
+    defer Mac.free(image_ref)
+    let rep = Render.bitmap(Mac.alloc(UI.bitmaps()),image_ref)
+    defer Mac.release(rep)
+    let .Some(data) = UI.encode(rep,4,Mac.dict(Mac.dicts())) else { fail Error { message: "PNG encoding failed" } }
+    save_file(path,bytes_at(Mac.data_ptr(data),Mac.length(data)))?
+}
+
+priv fn preview(args: Vec<str>) needs { Mac,UI,Video,Render,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let d = create_window()
+    defer Mac.release(d.window)
+    defer clear_tiles(mut d)
+    for i in 2..args.len() {
+        let path = args[i].clone()
+        if path == "--1x" { d.scale = 1.0; continue }
+        if path == "--2x" { d.scale = 2.0; continue }
+        if path == "--overview" { d.wall = true; continue }
+        if path == "--palette" { d.menu = "palette"; continue }
+        let bytes = std.sys.Fs.read_regular_bounded(path,16777216)?.into_vec()
+        let img = decode_frame(bytes)?
+        let p = player()
+        p.w = img.w.to_u64()
+        p.h = img.h.to_u64()
+        let tile = Tile { machine: Machine { name:"Preview ${d.tiles.len()+1}", host:"offline" },player:p,live:true,thumb:still(bytes),status:"Preview" }
+        tile.history.push(move bytes)
+        d.tiles.push(move tile)
+    }
+    if !d.tiles.is_empty() && !d.wall { d.history = 1 }
+    paint(mut d)
+    draw_png(d,args[1])?
+}

@@ -1,0 +1,147 @@
+namespace lifeline
+
+@derive(std.Json)
+priv struct Change { setting: str, target: str, value: str }
+
+priv fn control(m: Model, name: str) -> view Control from { m } fails { Error } {
+    for c in m.controls { if c.topic == name { return c } }
+    fail Error { message: "unsupported control" }
+}
+
+priv fn supports(phrase: str, topic: str, value: str) -> bool {
+    if topic == "Secure Boot Mode" {
+        return has_word(phrase, "secure boot") && has_word(phrase, std.text.ascii_lower_str(value))
+    }
+    if topic == "Boot Display Device" {
+        return has_word(phrase, "boot|booting|startup|bios") && has_word(phrase, "screen|monitor|display|lcd")
+            && has_word(phrase, if value == "External Display" { "external" } else { "built|internal|thinkpad|laptop" })
+    }
+    let power = topic == "Auto Power On"
+    if power {
+        let event = has_word(phrase, "after|once|when") && has_word(phrase, "power|electricity|outage|blackout")
+        if !event && !has_any(phrase, "auto power on|ac recovery|on power restoration|restore ac power loss") { return false }
+        if value == "Last State" { return has_word(phrase, "state") && has_word(phrase, "last|previous|prior") }
+    }
+    let direction = " $phrase "
+    for label in ["wake on lan", "wake on network", "auto power on", "secure boot enable", "on power restoration"] {
+        direction = direction.replace(" $label ", " ")
+    }
+    let positive = has_word(direction, "enable|enabled|activate|allow|on|uses") || (power && has_word(direction, "start|boot|restart|up"))
+    let negative = has_word(direction, "disable|disabled|deactivate|block|off") || (power && has_word(direction, "shut|down"))
+    positive != negative && positive == (value == "Enabled" || value == "Power On")
+}
+
+priv fn terms_for(text: str) -> Vec<str> fails { Error } {
+    let s = std.text.ascii_lower_str(text.trim()).replace("’", "'")
+    for ending in [", please.", ", please!", ", please", " please.", " please!", " please"] {
+        if s.ends_with(ending) { s = s[0..s.len()-ending.len()].clone(); break }
+    }
+    if s.ends_with("?") && strip_start(s, "can you|could you|would you") == s {
+        fail Error { message: "ask status questions without --set" }
+    }
+    if s.ends_with("?") || s.ends_with("!") { s = s[0..s.len()-1].clone() }
+    if s.len() > 200 || !safe_name(s, " .'-") { fail Error { message: "use one short English instruction per --set" } }
+    s = strip_start(s, "can you|could you|would you|i'd like you to|i'd like to|i would like you to|i would like to|i want you to|i want to")
+    s = strip_end(words(strip_start(s, "please")), "in the bios|in bios|for me")
+    if has_word(s, "and|then|or|plus|but|not|never|don t") { fail Error { message: "use one unambiguous change per --set" } }
+    let terms: Vec<str> = []
+    for token in s.split(" ") {
+        match token {
+            "pc" | "computer" | "box" | "system" => terms.push("machine"),
+            "my" => terms.push("the"),
+            "that" | "setting" | "option" | "feature" | "" => {},
+            _ => terms.push(token.clone()),
+        }
+    }
+    if terms.is_empty() || has_word(terms[0], "is|are|does|should|check|where|what") {
+        fail Error { message: "ask for an explicit change with --set" }
+    }
+    terms
+}
+
+priv fn predict_change(m: Model, text: str) -> Change fails { Error } {
+    let terms = terms_for(text)?
+    let features = Set.new<u64>()
+    let ids: Vec<u64> = []
+    let last = ""
+    for term in terms {
+        let id = m.features.get(term) ?? m.features.len()
+        if id == m.features.len() { fail Error { message: "unrecognized wording, try Name=Value from --list" } }
+        ids.push(id)
+        let _ = features.insert(id)
+        if m.features.lookup("$last $term") is .Some(pair) { let _ = features.insert(pair) }
+        last = term.clone()
+    }
+    if m.features.lookup("$last ") is .Some(pair) { let _ = features.insert(pair) }
+    let n = m.subjects.len()
+    let scores = Vec.filled<f32>(n+m.values.len(), 0.0)
+    for i in 0..m.features.len() {
+        if features.contains(i) { accumulate(mut scores, m.intent, i, 1.0) }
+    }
+    let a = winner(scores.slice(0,n), 0.85) ?? 0
+    let b = winner(scores.slice(n,scores.len()), 0.85) ?? 0
+    if a == 0 || b == 0 { fail Error { message: "unclear request, specify one setting and desired value" } }
+    for i in ids {
+        if m.support[(i*n+a)*m.values.len()+b] == 0 { fail Error { message: "conflicting or unsupported wording" } }
+    }
+    let topic = m.subjects[a].clone()
+    let value = m.values[b].clone()
+    let c = control(m, topic)?
+    if !c.options.contains(value) || !supports(std.text.join(terms, " "), topic, value) {
+        fail Error { message: "specify a setting and one unambiguous value" }
+    }
+    let target = topic.clone()
+    if c.options.contains("Enabled") {
+        let phrase = words(text)
+        let found = has_word(phrase, words(topic))
+        for alias in c.aliases { if has_word(phrase, words(alias)) { found = true } }
+        let length: u64 = 0
+        for label in c.labels {
+            if label.len() > length && has_word(phrase, words(label)) {
+                target = label.clone()
+                length = label.len()
+                found = true
+            }
+        }
+        if !found { fail Error { message: "use the full name of the setting" } }
+    }
+    Change { setting: topic, target, value }
+}
+
+priv fn resolve_change(m: Model, text: str) -> Change fails { Error } {
+    let s = std.text.ascii_lower_str(text.trim())
+    let parts = s.split("=")
+    let command = s.starts_with("enable ") || s.starts_with("disable ")
+    if parts.len() > 1 || command {
+        let name = if parts.len() > 1 { parts[0].trim() } else { strip_start(s, "enable|disable") }
+        let value = if parts.len() > 1 { parts[1].trim() } else if s.starts_with("enable ") { "enabled" } else { "disabled" }
+        for c in m.controls {
+            if parts.len() == 1 && !c.options.contains("Enabled") { continue }
+            let labels = c.labels.clone()
+            labels.push(c.topic.clone())
+            for label in labels {
+                if std.text.ascii_lower_str(label) != name { continue }
+                for v in c.options {
+                    if parts.len() <= 2 && std.text.ascii_lower_str(v) == value {
+                        return Change { setting: c.topic.clone(), target: label.clone(), value: v.clone() }
+                    }
+                }
+                let choices = std.text.join(c.options, ", ")
+                fail Error { message: "choose one of $choices for ${c.topic}" }
+            }
+        }
+        if parts.len() > 1 { fail Error { message: "unsupported control, see --list" } }
+    }
+    predict_change(m, text)?
+}
+
+priv fn changes(m: Model, requests: Vec<str>) -> Vec<Change> fails { Error } {
+    let plan: Vec<Change> = []
+    let seen = Set.new<str>()
+    for text in requests {
+        let change = resolve_change(m, text)?
+        if !seen.insert(change.setting.clone()) { fail Error { message: "specify ${change.setting} only once" } }
+        plan.push(change)
+    }
+    plan
+}

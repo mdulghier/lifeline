@@ -1,0 +1,24 @@
+namespace lifeline
+
+// A process exit releases the kernel lock. Only an opaque host ID appears on disk.
+priv fn input_path(host: str) -> str needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let dir = app_dir()?
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail Error { message: "Cannot create Lifeline directory" } }
+    let parts = std.text.ascii_lower_str(host).split(":")
+    let name = parts[0].clone()
+    while name.ends_with(".") { name = name[0..name.len()-1].clone() }
+    let port = if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 443 } else { 443u64 }
+    "$dir/control-${std.hash.fnv1a("$name:$port")}.lock"
+}
+
+priv fn claim(path: str) -> std.os.Fd needs { std.os.Libc } fails { Error } {
+    let flags = std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = std.os.open(path,flags,0o600) catch { _ => fail Error { message:"Cannot open input lock" } }
+    errdefer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) catch { _ => fail Error { message:"Another Lifeline session has control" } }
+    move fd
+}
+
+priv fn needs_control(action: str) -> bool {
+    has_word(action,"navigate|type|key|resolution|mount|eject")
+}

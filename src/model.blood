@@ -1,0 +1,155 @@
+namespace lifeline
+
+@derive(std.Json)
+priv struct Control { topic: str, labels: Vec<str>, options: Vec<str>, aliases: Vec<str> }
+@derive(std.Json)
+priv struct MockPage { title: str, parent: str, items: Vec<str>, options: Vec<Vec<str>>, links: Vec<str> }
+@derive(std.Json)
+priv struct Page { title: str, rows: Vec<u64>, items: Vec<str>, parent: str, entry: str, path: Vec<str>, offset: u64 }
+@derive(std.Json)
+priv struct PackedNet { w: str, b: str, v: str, c: str }
+@derive(std.Json)
+priv struct Assets {
+    controls: Vec<Control>, aptio: Vec<MockPage>, thinkpad: Vec<MockPage>, pages: Vec<Page>, tabs: Vec<str>,
+    alphabet: str, font: str, unlock: str, installer: str,
+    glyph: PackedNet, policy: PackedNet, focus: PackedNet, route: PackedNet,
+    topics: Vec<str>, groups: Vec<str>, examples: Vec<str>, search: str,
+    field_names: Vec<str>, field_examples: Vec<str>, fields: str,
+    features: Vec<str>, subjects: Vec<str>, values: Vec<str>, intent: str, support: str,
+}
+priv struct Net { w: Vec<f32>, b: Vec<f32>, v: Vec<f32>, c: Vec<f32> }
+priv struct Model {
+    controls: Vec<Control>, aptio: Vec<MockPage>, thinkpad: Vec<MockPage>, pages: Vec<Page>, tabs: Vec<str>,
+    alphabet: str, font: Vec<u8>, unlock: Vec<u8>, installer: Vec<u8>,
+    glyph: Net, policy: Net, focus: Net, route: Net,
+    topics: Vec<str>, groups: Vec<str>, examples: Vec<str>, search: Vec<f32>,
+    field_names: Vec<str>, field_examples: Vec<str>, fields: Vec<f32>,
+    features: Map<str,u64>, subjects: Vec<str>, values: Vec<str>, intent: Vec<f32>, support: Vec<u8>,
+}
+
+priv fn unpack(s: str) -> Vec<u8> fails { std.Malformed } { std.enc.base64_decode_vec(s, .Standard)? }
+
+priv fn floats(s: str) -> Vec<f32> fails { std.Malformed } {
+    let bytes = unpack(s)?
+    let result = Vec.with_capacity<f32>(bytes.len()/4)
+    for i in 0..bytes.len()/4 { result.push(std.f32.from_bits(std.bytes.load_u32_le(bytes, i*4))) }
+    result
+}
+
+priv fn network(p: PackedNet) -> Net fails { std.Malformed } {
+    Net { w: floats(p.w)?, b: floats(p.b)?, v: floats(p.v)?, c: floats(p.c)? }
+}
+
+priv fn navigator_model() -> Model fails { Error, std.Malformed, std.json.Bad } {
+    let payload = unpack(ASSET)?
+    let .Some(raw) = (try image.png.inflate_rows(payload, ASSET_SIZE, 1)).ok() else {
+        fail Error { message: "invalid embedded navigator assets" }
+    }
+    let a = std.json.decode<Assets>(std.text.from_utf8(raw)?)?
+    let features = Map.new<str,u64>()
+    for i in 0..a.features.len() { features.insert(a.features[i].clone(), i) }
+    Model {
+        controls: a.controls, aptio: a.aptio, thinkpad: a.thinkpad, pages: a.pages, tabs: a.tabs,
+        alphabet: a.alphabet, font: unpack(a.font)?, unlock: unpack(a.unlock)?, installer: unpack(a.installer)?,
+        glyph: network(a.glyph)?, policy: network(a.policy)?, focus: network(a.focus)?, route: network(a.route)?,
+        topics: a.topics, groups: a.groups, examples: a.examples, search: floats(a.search)?,
+        field_names: a.field_names, field_examples: a.field_examples, fields: floats(a.fields)?,
+        features, subjects: a.subjects, values: a.values, intent: floats(a.intent)?, support: unpack(a.support)?,
+    }
+}
+
+priv fn maximum(scores: Vec<f32>) -> u64 {
+    let best: u64 = 0
+    for i in 1..scores.len() { if scores[i] > scores[best] { best = i } }
+    best
+}
+
+priv fn winner(scores: Vec<f32>, threshold: f32) -> Option<u64> {
+    let best = maximum(scores)
+    let sum: f32 = 0.0
+    for x in scores { sum += std.f32.exp(x-scores[best]) }
+    if 1.0/sum >= threshold { .Some(best) } else { .None }
+}
+
+priv fn accumulate(mut outputs: Vec<f32>, weights: Vec<f32>, i: u64, x: f32) {
+    if x == 0.0 { return }
+    let start = i * outputs.len()
+    for j in 0..outputs.len() { outputs[j] += x*weights[start+j] }
+}
+
+priv fn classify(net: Net, input: Vec<f32>, threshold: f32) -> Option<u64> {
+    let hidden = net.b.clone()
+    for i in 0..input.len() { accumulate(mut hidden, net.w, i, input[i]) }
+    let scores = net.c.clone()
+    for i in 0..hidden.len() {
+        if hidden[i] > 0.0 { accumulate(mut scores, net.v, i, hidden[i]) }
+    }
+    winner(scores, threshold)
+}
+
+priv fn key_prediction(net: Net, input: Vec<f32>) -> str fails { Error } {
+    let keys = ["", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape", "Enter"]
+    let .Some(i) = classify(net, input, 0.95) else { fail Error { message: "uncertain route prediction" } }
+    keys[i].clone()
+}
+
+priv fn flag(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+// A predicted program must agree with the geometry independently of confidence.
+priv fn relative_key(m: Model, a: u64, b: u64, count: u64, horizontal: bool, enter: bool, back: bool) -> str fails { Error } {
+    if a >= count || b >= count { fail Error { message: "missing menu position" } }
+    let span = std.num.max(1, count-1).to_f32()
+    let x = a.to_f32()
+    let y = b.to_f32()
+    let key = key_prediction(m.route, [x/span, y/span, std.f32.tanh((y-x)/3.0), 1.0/span, flag(horizontal), flag(enter), flag(back)])?
+    let expected = if back { "Escape" } else if a == b { if enter { "Enter" } else { "" } }
+        else if horizontal { if a < b { "ArrowRight" } else { "ArrowLeft" } }
+        else if a < b { "ArrowDown" } else { "ArrowUp" }
+    if key != expected { fail Error { message: "predicted key disagrees with menu" } }
+    key
+}
+
+priv fn words(s: str) -> str {
+    let lower = std.text.ascii_lower_str(s)
+    let out = ""
+    let space = false
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        if std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) {
+            if space && !out.is_empty() { out.push(" ") }
+            out.push(lower[i..i+1])
+            space = false
+        } else { space = true }
+    }
+    out
+}
+
+priv fn compact(s: str) -> str { words(std.text.ascii_lower_str(s).replace("(r)", "")).replace(" ", "") }
+priv fn names(list: Vec<str>) -> Vec<str> { list.map { s => compact(s) } }
+priv fn has_any(s: str, patterns: str) -> bool {
+    for p in patterns.split("|") { if s.contains(p) { return true } }
+    false
+}
+priv fn has_word(s: str, patterns: str) -> bool {
+    let padded = " $s "
+    for p in patterns.split("|") { if padded.contains(" $p ") { return true } }
+    false
+}
+
+priv fn strip_start(s: str, prefixes: str) -> str {
+    for p in prefixes.split("|") {
+        if s.starts_with("$p ") { return s[p.len()+1..s.len()].trim() }
+    }
+    s.clone()
+}
+priv fn strip_end(s: str, endings: str) -> str {
+    for e in endings.split("|") {
+        if s.ends_with(" $e") { return s[0..s.len()-e.len()].trim() }
+    }
+    s.clone()
+}
+
+priv fn position<T: Eq>(list: Vec<T>, item: T) -> u64 {
+    for i in 0..list.len() { if list[i] == item { return i } }
+    list.len()
+}
