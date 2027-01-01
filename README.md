@@ -1,12 +1,40 @@
-<img src="assets/Lifeline.png" width="92" height="92" alt="Lifeline">
+<h1 align="center">
+  <img src="assets/Lifeline.png" width="96" height="96" alt=""><br>
+  Lifeline
+</h1>
 
-# Lifeline
+<p align="center"><strong>Watch and control multiple GL.iNet Comet KVMs from one native Mac app.</strong></p>
 
-Lifeline is a native macOS console for GL.iNet Comet KVMs. Keep several machines connected, watch them side by side, and take control of one from the keyboard. The Mac app, command line and stdio MCP server are the same Blood executable.
+<p align="center">
+  <a href="#build-and-open">Get started</a> ·
+  <a href="#drive-the-console">Controls</a> ·
+  <a href="#use-1password">1Password</a> ·
+  <a href="#watch-a-boot">Watches</a> ·
+  <a href="#find-a-firmware-setting">Firmware</a> ·
+  <a href="#command-line">CLI</a> ·
+  <a href="#mcp-server">MCP</a>
+</p>
+
+![Lifeline controlling the atlas login screen, with three other connected consoles in the sidebar](assets/screenshots/focus.png)
+
+*All screenshots show sample sessions with fictional machines and logins.*
+
+## Why Lifeline?
+
+You reboot a server and SSH never comes back. Is it waiting for a disk passphrase? Did it boot into the installer again?
+
+Lifeline connects directly to each Comet. You see the server’s HDMI output and control its keyboard and mouse over USB, even before the operating system starts. Only the Comet needs to be reachable over the network. There’s nothing to install on the server.
+
+- **Watch several machines at once.** See live consoles [side by side](#drive-the-console), then jump to one with ⌘1–9. The scarlet border shows which machine gets your keystrokes.
+- **Reinstall a server from your Mac.** Mount an ISO from the Comet, send boot keys or Ctrl+Alt+Delete, adjust display settings and save screenshots.
+- **Skip the retyping.** Paste commands over USB, type a password from [1Password](#use-1password) without putting it on the clipboard, or copy an error message back using Apple Vision.
+- **Get notified when an installer finishes.** [Watch for `Reboot Now`](#watch-a-boot) while you work on another machine. Teach Lifeline to recognize similar prompts or step back through recent frames to read a missed message.
+- **[Find firmware settings](#find-a-firmware-setting).** Ask “Where is Secure Boot?” and a local model suggests the next menu move on supported firmware without sending any keys.
+- **Automate console checks.** Use the [CLI](#command-line) to wait for a login prompt or give an agent [MCP access](#mcp-server) to specific machines. An agent needs separate permission to send keys.
 
 ## Build and open
 
-Use macOS 15 or later, the Xcode command line tools and [Blood](https://github.com/anomalyco/blood). The project pins Blood 0.0.29 and upstream dependencies in the lockfile. With Blood installed, run these commands from the checkout.
+The Mac app, command line and Model Context Protocol (MCP) server share one [Blood](https://github.com/anomalyco/blood) executable. The project pins Blood 0.0.29 and locks its dependencies. Install Blood and the Xcode command line tools on macOS 15 or later, then run these commands from the checkout.
 
 ```sh
 blood toolchain install 0.0.29
@@ -18,11 +46,17 @@ open Lifeline.app
 
 The build produces a locally signed app. It verifies the bundle, its icon and signature, then runs the CLI help command. To use a development signing identity, set `SIGN_IDENTITY` when invoking Make. An ad hoc build can prompt for Keychain access again after rebuilding. This build has no notarization.
 
-**Connect once** opens a temporary connection. **Add a machine** saves the name and address in `~/Library/Application Support/Lifeline/machines.json` and the admin password in macOS Keychain. Saved machines open in view mode on launch. Removing a machine leaves its Keychain entry intact. Search Keychain Access for `dev.dlgh.lifeline` to remove that entry separately.
+For a temporary session, choose **Connect once**. Give the machine a name and enter the Comet’s hostname and admin password. Once you see live video, press Return to take control. Press the right ⌘ key to release it.
+
+**Add a machine** saves the name and address in `~/Library/Application Support/Lifeline/machines.json` and the admin password in macOS Keychain. Saved machines open in view mode on launch. Removing a machine leaves its Keychain entry intact. Search Keychain Access for `dev.dlgh.lifeline` to remove that entry separately.
 
 Use a hostname or `hostname:port` reachable over trusted HTTPS. Lifeline uses the Comet admin login and Direct H.264 stream. The device must support that protocol. There is no certificate bypass, cloud relay, two-step login flow, WebRTC fallback or audio.
 
 ## Drive the console
+
+Press ⌘0 for Overview, which shows up to nine consoles at a time. From a focused console, hold the right ⌘ key to peek at Overview and press a number to switch machines. Each session stays connected.
+
+![Overview with a lock screen, a Linux terminal, a UEFI setup menu and an Ubuntu Server installation side by side](assets/screenshots/overview.png)
 
 | Shortcut | What happens |
 | --- | --- |
@@ -45,6 +79,10 @@ The scarlet border and **Controlling** label show where input goes. Switching se
 
 Install the optional [1Password CLI](https://developer.1password.com/docs/cli/get-started/) and enable **Settings › Developer › Integrate with 1Password CLI** in the Mac app. Lifeline looks for `op` in the Homebrew and standard macOS CLI locations. It uses the CLI's current account.
 
+<p align="center">
+  <img src="assets/screenshots/1password.png" width="538" alt="Lifeline’s 1Password picker lists login names and vaults and identifies atlas as the destination">
+</p>
+
 **Sign into a Comet** with **Connect with 1Password** on the welcome screen or in ⌘K. Enter the name and HTTPS hostname, select the admin login, then confirm the destination. The session is temporary. Lifeline does not add a Keychain entry or profile for it.
 
 **Type into the remote computer** by focusing its password field, then clicking the key icon beside Paste or pressing ⌃⌘P. Search by item or vault, select a login and check the machine name and address before confirming. The password travels through the Comet as USB keystrokes. Lifeline leaves the Mac clipboard alone and never submits the form. It cannot verify which remote field has focus. Check the target keyboard layout, especially for punctuation. USB passwords must contain only printable ASCII. Escape cancels the lookup.
@@ -53,11 +91,23 @@ The picker requests metadata for Login, Password and Server items. It asks `op r
 
 ## Watch a boot
 
-Choose **Watch for text** and enter a phrase such as `Reboot Now`. Two consecutive matching snapshots trigger an in-app message and a request for Dock attention. A watch never sends keys. **Keep recent frames in memory** samples up to 15 stills. Use **Review recent frames**, step with the arrow keys, save a frame with ⌃⌘S, then press Escape to return to live video.
+When an Ubuntu installation starts, choose **Watch** and select **Notify when installer offers Reboot Now**. Switch to another console. When Lifeline sees the prompt in two consecutive snapshots, it shows a message and requests attention in the Dock. A watch never sends keys.
 
-**Teach a watch** accepts a label, a matching line and a counterexample. It stores only the normalized examples in a local `watch-<label>.json` file. Use `@label` to match similar OCR lines against the examples. Avoid putting private text in training data. This trains a local example classifier. It does not fine-tune a language model.
+<p align="center">
+  <img src="assets/screenshots/watch.png" width="538" alt="The Watch menu with the Reboot Now notification selected above options to teach a watch or review recent frames">
+</p>
 
-The firmware navigator includes adapted Blood code and trained weights from the agent-box Comet project. Lifeline has no runtime or build dependency on that checkout or its CLI. It recognizes supported English keyboard-driven menus, estimates focus and suggests a next step. **Interpret a firmware request** previews an intent offline. **Find a firmware setting** reads the current screen. **Navigate to a setting** requires confirmation and can send menu keys. It rechecks the selection and stops on an unexpected screen. Recognition can be wrong. Keep the console visible. There is no automatic edit or save action.
+For other prompts, choose **Watch for text** and enter a phrase. To catch messages that disappear quickly, turn on **Keep recent frames in memory**. Lifeline keeps up to 15 stills. Choose **Review recent frames**, step with the arrow keys, save a frame with ⌃⌘S, then press Escape to return to live video.
+
+If the wording varies, choose **Teach a watch**. Give it a label such as `ready`, a matching line such as `Installation complete` and a counterexample such as `Installation in progress`. Enter `@ready` in **Watch for text** to match similar lines on screen. Lifeline compares the text locally and stores only the normalized examples in `watch-<label>.json`. Keep private text out of those examples.
+
+## Find a firmware setting
+
+With the firmware menu visible, press ⌘K and choose **Find a firmware setting**. Enter `Secure Boot`. Lifeline reads the current screen, estimates which item is selected and suggests the next step. To try a request such as `enable virtualization` without connecting to a machine, choose **Interpret a firmware request**.
+
+**Navigate to a setting** asks for confirmation before sending menu keys. Lifeline checks the selection after each step and stops if the screen changes unexpectedly. It never edits or saves a setting automatically. Keep the console visible because recognition can be wrong.
+
+The local models support English firmware menus operated with a keyboard. Lifeline includes adapted Blood code and trained weights from the agent-box Comet project. It builds and runs independently of that project and its CLI.
 
 ## Command line
 

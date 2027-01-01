@@ -79,9 +79,12 @@ priv fn title_bar(v: Surface,mut d: Desktop) needs { Mac,UI } {
 priv fn badge(v: Surface,t: Tile,b: BoxRect,active: bool,detail: str) needs { Mac,UI } {
     let ink = if active { RED } else if t.live { GREEN } else { AMBER }
     let _ = box(v,rect(b.x+2.0,b.y+b.h*0.5-3.0,6.0,6.0),ink,3.0)
-    let name = t.machine.name.clone()
-    label(v,rect(b.x+16.0,b.y,b.w-51.0,b.h),name,13.5,if active { RED } else { WHITE },0.24)
-    label(v,rect(b.x+b.w-100.0,b.y,98.0,b.h),detail,11.0,MUTED,0.0,"right",true)
+    // Reserve seven points per 11pt monospace character, plus room for the ⌘ glyph.
+    let detail_width = std.text.char_count(detail).to_f64()*7.0+4.0
+    let detail_x = b.x+b.w-2.0-detail_width
+    let name_x = b.x+16.0
+    label(v,rect(name_x,b.y,detail_x-name_x-8.0,b.h),t.machine.name,13.5,if active { RED } else { WHITE },0.24)
+    label(v,rect(detail_x,b.y,detail_width,b.h),detail,11.0,MUTED,0.0,"right",true)
 }
 
 priv fn overview(v: Surface,mut d: Desktop) needs { Mac,UI } {
