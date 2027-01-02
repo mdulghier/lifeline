@@ -1,0 +1,120 @@
+namespace lifeline
+
+priv const CANVAS: u64 = 0x121113
+priv const INSET: u64 = 0x19181b
+
+priv fn tint(rgb:u64,alpha:f64 = 1.0) -> Obj needs { UIKit } {
+    UIKit.color(UIKit.colors(),((rgb>>16)&255).to_f64()/255.0,((rgb>>8)&255).to_f64()/255.0,(rgb&255).to_f64()/255.0,alpha)
+}
+
+// The parent owns the returned view. All UIKit work runs on the main thread.
+priv fn child(parent:Obj,cls:Obj,b:BoxRect) -> Obj needs { Mac,UI } {
+    let v = UI.view(Mac.alloc(cls),b)
+    UI.add_view(parent,v)
+    Mac.release(v)
+    v
+}
+
+priv fn clear_view(parent:Obj,tag:i64) needs { UIKit } {
+    if UIKit.find(parent,tag) is .Some(v) { UIKit.remove(v) }
+}
+
+priv fn panel(parent:Obj,b:BoxRect,rgb:u64 = PANEL,r:f64 = 0.0) -> Obj needs { Mac,UI,UIKit } {
+    let v = child(parent,UIKit.views(),b)
+    UI.bg(v,tint(rgb))
+    if r > 0.0 {
+        UI.radius(UI.root(v),r)
+        UI.clip(UI.root(v),true)
+    }
+    v
+}
+
+priv fn outline(v:Obj,rgb:u64,width:f64 = 1.0) needs { UI,UIKit } {
+    UI.border_color(UI.root(v),UI.cg(tint(rgb)))
+    UI.border(UI.root(v),width)
+}
+
+priv fn caption(parent:Obj,b:BoxRect,title:str,size:f64 = 15.0,ink:u64 = WHITE,weight:f64 = 0.0,
+                center:bool = false,lines:i64 = 1) -> Obj needs { Mac,UI,UIKit } {
+    let v = child(parent,UIKit.labels(),b)
+    UIKit.text(v,ns(title))
+    UIKit.ink(v,tint(ink))
+    UI.font(v,UI.sf(UIKit.fonts(),size,weight))
+    if center { UIKit.align(v,1) }
+    if lines != 1 { UIKit.lines(v,lines) }
+    else { UIKit.shrink(v,true); UIKit.minimum(v,0.8) }
+    v
+}
+
+priv fn pictogram(parent:Obj,b:BoxRect,name:str,ink:u64 = WHITE) needs { Mac,UI,UIKit } {
+    let img = if name == "Mark" { UIKit.asset(UIKit.images(),ns(name)) } else { UIKit.symbol_image(UIKit.images(),ns(name)) }
+    if img is .Some(pic) {
+        let v = child(parent,UIKit.pictures(),b)
+        UIKit.image(v,pic)
+        UIKit.mode(v,1)
+        UIKit.tint(v,tint(ink))
+    }
+}
+
+priv fn bind_button(parent:Obj,target:Obj,b:BoxRect,title:str,action:str) -> Obj needs { Mac,UI,UIKit } {
+    let v = child(parent,UIKit.buttons(),b)
+    UIKit.describe(v,ns(title))
+    UIKit.identify(v,ns(action))
+    UIKit.bind(v,target,selector("button:"),64)
+    v
+}
+
+priv fn touch(parent:Obj,target:Obj,b:BoxRect,title:str,action:str,symbol:str = "",fill:u64 = 0,ink:u64 = WHITE)
+    needs { Mac,UI,UIKit } {
+    let v = bind_button(parent,target,b,title,action)
+    if fill > 0 { UI.bg(v,tint(fill)); UI.radius(UI.root(v),12.0) }
+    if symbol.is_empty() {
+        let _ = caption(v,rect(5.0,0.0,b.w-10.0,b.h),title,16.0,ink,0.3,true)
+    } else {
+        pictogram(v,rect(b.w/2.0-11.0,b.h/2.0-11.0,22.0,22.0),symbol,ink)
+    }
+}
+
+priv fn scroll(parent:Obj,b:BoxRect,w:f64,h:f64) -> Obj needs { Mac,UI,UIKit } {
+    let v = child(parent,UIKit.scrolls(),b)
+    UIKit.content(v,Extent { w,h })
+    v
+}
+
+priv fn typing(v:Obj) needs { UIKit } {
+    UIKit.caps(v,0)
+    UIKit.correct(v,1)
+    UIKit.spelling(v,1)
+    UIKit.quotes(v,1)
+    UIKit.dashes(v,1)
+}
+
+priv fn entry(parent:Obj,b:BoxRect,id:i64,hint:str,secure:bool = false,value:str = "",multiline:bool = false)
+    needs { Mac,UI,UIKit } {
+    let box_view = panel(parent,b,0x2a292c,12.0)
+    let v = child(box_view,if multiline { UIKit.editors() } else { UIKit.fields() },rect(12.0,0.0,b.w-24.0,b.h))
+    UIKit.tag(v,id)
+    typing(v)
+    UI.font(v,UI.sf(UIKit.fonts(),17.0,0.0))
+    UIKit.ink(v,tint(WHITE))
+    if multiline { UI.bg(v,tint(0x2a292c)) }
+    else { UIKit.hint(v,ns(hint)) }
+    if secure {
+        UIKit.secret(v,true)
+        UIKit.autofill(v,constant(c"UITextContentTypePassword"))
+    }
+    if !value.is_empty() { UIKit.text(v,ns(value)) }
+}
+
+priv fn field(parent:Obj,id:i64) -> str needs { Mac,UIKit } {
+    if UIKit.find(parent,id) is .Some(v) && UIKit.read(v) is .Some(value) { return string_of(value) }
+    ""
+}
+
+priv fn recognize_touch(view:Obj,target:Obj,cls:Obj,action:str,touches:u64 = 0) needs { Mac,UI,UIKit } {
+    let g = UIKit.gesture(Mac.alloc(cls),target,selector("gesture:"))
+    defer Mac.release(g)
+    UIKit.name(g,ns(action))
+    if touches != 0 { UIKit.min_touches(g,touches); UIKit.max_touches(g,touches) }
+    UIKit.listen(view,g)
+}

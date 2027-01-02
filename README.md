@@ -3,10 +3,11 @@
   Lifeline
 </h1>
 
-<p align="center"><strong>Watch and control multiple GL.iNet Comet KVMs from one native Mac app.</strong></p>
+<p align="center"><strong>Watch and control multiple GL.iNet Comet KVMs on Mac, iPad and iPhone.</strong></p>
 
 <p align="center">
-  <a href="#build-and-open">Get started</a> ·
+  <a href="#build-and-open">Mac setup</a> ·
+  <a href="#ipad-and-iphone">iPad and iPhone</a> ·
   <a href="#drive-the-console">Controls</a> ·
   <a href="#use-1password">1Password</a> ·
   <a href="#watch-a-boot">Watches</a> ·
@@ -32,6 +33,27 @@ Lifeline connects directly to each Comet. You see the server’s HDMI output and
 - **[Find firmware settings](#find-a-firmware-setting).** Ask “Where is Secure Boot?” and a local model suggests the next menu move on supported firmware without sending any keys.
 - **Automate console checks.** Use the [CLI](#command-line) to wait for a login prompt or give an agent [MCP access](#mcp-server) to specific machines. An agent needs separate permission to send keys.
 
+## iPad and iPhone
+
+Lifeline for iOS is a separate app written entirely in [Blood](https://github.com/anomalyco/blood). The [touch interface](ios/src) calls UIKit directly. Both apps use the same [Blood sources](src) for Comet sessions, H.264 playback, USB input, profiles, media, display presets, text recognition, watches and firmware guidance.
+
+Install Blood 0.0.29 and Xcode 26 on an Apple silicon Mac. Open [the Xcode project](ios/Lifeline.xcodeproj), select **Lifeline** and choose an iPad or iPhone running iPadOS or iOS 18 or later. To install on a physical device, choose your development team under **Signing & Capabilities**. Xcode runs [the Blood build script](ios/build.sh), links the app and signs it. Regenerate the project with `xcodegen generate --spec ios/project.yml` after changing the project structure.
+
+Enter a machine name, the Comet hostname or IPv4 address with an optional port, and its admin password. The Comet needs trusted HTTPS and Direct H.264. Leave **Save login in Keychain** on to reconnect in view mode, or turn it off for a temporary session. Saved logins stay on this device. Removing a machine deletes its saved login. Password fields support iOS AutoFill, including 1Password when enabled.
+
+<p align="center">
+  <img src="assets/screenshots/ipad.png" height="560" alt="Lifeline on iPad with the active console above a trackpad and three live previews">
+  <img src="assets/screenshots/iphone.png" height="560" alt="Lifeline on iPhone with a compact toolbar and scrolling live previews">
+</p>
+
+- **Switch machines.** Overview shows live consoles. Wide iPad windows put other machines beside the picture. Tall windows put them below it. Use ⌘0 for Overview, ⌘1–9 to switch, ⌘K to search and ⌘N to add a machine.
+- **Take control.** The first tap stays local. Tap again to click, drag with one finger, or hold to right-click. Pinch to zoom and pan with two fingers. In portrait, use the separate trackpad to point without covering the picture. Tap **Release** or press right ⌘ to stop sending input.
+- **Send keys.** Use a hardware keyboard or the US software keyboard. **Keys** has boot keys and custom shortcuts. **Paste** lets you review text and the number of Return presses. The machine menu also offers **Type password**.
+- **Read and watch.** **Capture** copies a snapshot or reads its text locally with Apple Vision. **Watch** checks two consecutive snapshots for text or a learned label. It can keep up to 15 recent frames in memory. Backgrounding the app disconnects streams and clears recent frames. Watches resume with the app.
+- **Manage the Comet.** Open **Device** to check status, mount an existing read-only ISO, eject it or change the advertised display mode. Choose **Find a firmware setting** in the machine menu to ask the local model for the next key to press.
+
+Automated firmware navigation, the 1Password CLI picker, command-line tools and MCP are Mac features. The sections below describe the Mac app.
+
 ## Build and open
 
 The Mac app, command line and Model Context Protocol (MCP) server share one [Blood](https://github.com/anomalyco/blood) executable. The project pins Blood 0.0.29 and locks its dependencies. Install Blood and the Xcode command line tools on macOS 15 or later, then run these commands from the checkout.
@@ -44,7 +66,7 @@ make app
 open Lifeline.app
 ```
 
-The build produces a locally signed app. It verifies the bundle, its icon and signature, then runs the CLI help command. To use a development signing identity, set `SIGN_IDENTITY` when invoking Make. An ad hoc build can prompt for Keychain access again after rebuilding. This build has no notarization.
+The checks run the shared and Mac tests, then typecheck and lint both source sets. The Mac build produces a locally signed app. It verifies the bundle, its icon and signature, then runs the CLI help command. To use a development signing identity, set `SIGN_IDENTITY` when invoking Make. An ad hoc build can prompt for Keychain access again after rebuilding. This build has no notarization.
 
 For a temporary session, choose **Connect once**. Give the machine a name and enter the Comet’s hostname and admin password. Once you see live video, press Return to take control. Press the right ⌘ key to release it.
 

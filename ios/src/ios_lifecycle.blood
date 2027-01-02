@@ -1,0 +1,311 @@
+namespace lifeline
+
+// Xcode links the Blood static library directly. UIKit calls these exported
+// functions through normal Objective-C delegate and target/action selectors.
+pub extern service UIKit {
+    fn run(argc:i32,argv:u64,principal:u64,delegate:Obj) -> i32 = "UIApplicationMain";
+    fn get_class(name:std.ffi.CStr) -> Obj = "objc_getClass";
+    fn class_pair(parent:Obj,name:std.ffi.CStr,extra:u64) -> Obj = "objc_allocateClassPair";
+    fn register(cls:Obj) = "objc_registerClassPair";
+    fn method(cls:Obj,selector:u64,imp:u64,types:std.ffi.CStr) -> bool = "class_addMethod";
+    fn protocol_named(name:std.ffi.CStr) -> Option<Obj> = "objc_getProtocol";
+    fn adopt(cls:Obj,proto:Obj) -> bool = "class_addProtocol";
+    fn symbol(handle:u64,name:std.ffi.CStr) -> u64 = "dlsym";
+    fn read_symbol(mut result:u64,src:u64,n:u64) -> u64 = "memcpy";
+    fn attach(target:Obj,key:u64,value:Obj,policy:u64) = "objc_setAssociatedObject";
+    fn attached(target:Obj,key:u64) -> Option<Obj> = "objc_getAssociatedObject";
+    @objc_class("UIResponder") fn responder() -> Obj;
+    @objc_class("UIApplication") fn apps() -> Obj;
+    @objc_class("UIWindow") fn windows() -> Obj;
+    @objc_class("UIViewController") fn controllers() -> Obj;
+    @objc_class("UIView") fn views() -> Obj;
+    @objc_class("UIColor") fn colors() -> Obj;
+    @objc_class("CADisplayLink") fn links() -> Obj;
+    @objc_class("NSRunLoop") fn loops() -> Obj;
+    @objc("numberWithUnsignedLongLong:") fn number(cls:Obj,n:u64) -> Obj;
+    @objc("unsignedLongLongValue") fn raw(num:Obj) -> u64;
+    @objc("initWithWindowScene:") fn window(o:Obj,scene:Obj) -> Obj;
+    @objc("setRootViewController:") fn controller(win:Obj,vc:Obj);
+    @objc("view") fn view(o:Obj) -> Obj;
+    @objc("makeKeyAndVisible") fn show(win:Obj);
+    @objc("setOverrideUserInterfaceStyle:") fn dark(o:Obj,v:i64);
+    @objc("safeAreaInsets") fn insets(o:Obj) -> BoxRect;
+    @objc("displayLinkWithTarget:selector:") fn display(cls:Obj,target:Obj,sel:u64) -> Obj;
+    @objc("setPreferredFramesPerSecond:") fn fps(o:Obj,n:i64);
+    @objc("mainRunLoop") fn run_loop(o:Obj) -> Obj;
+    @objc("addToRunLoop:forMode:") fn schedule(o:Obj,run_loop:Obj,mode:Obj);
+    @objc("invalidate") fn invalidate(o:Obj);
+    @objc("colorWithRed:green:blue:alpha:") fn color(cls:Obj,r:f64,g:f64,b:f64,a:f64) -> Obj;
+    @objc_class("UILabel") fn labels() -> Obj;
+    @objc_class("UIFont") fn fonts() -> Obj;
+    @objc_class("UIButton") fn buttons() -> Obj;
+    @objc_class("UIImageView") fn pictures() -> Obj;
+    @objc_class("UIImage") fn images() -> Obj;
+    @objc_class("UIScrollView") fn scrolls() -> Obj;
+    @objc_class("UITextField") fn fields() -> Obj;
+    @objc_class("UITextView") fn editors() -> Obj;
+    @objc_class("UISwitch") fn toggles() -> Obj;
+    @objc_class("UIPasteboard") fn boards() -> Obj;
+    @objc("sendSubviewToBack:") fn behind(o:Obj,v:Obj);
+    @objc("setString:") fn write_text(o:Obj,value:Obj);
+    @objc("setContentSize:") fn content(o:Obj,size:Extent);
+    @objc("scrollRectToVisible:animated:") fn reveal(o:Obj,move b:BoxRect,animate:bool);
+    @objc("contentScaleFactor") fn scale(o:Obj) -> f64;
+    @objc("setContentMode:") fn mode(o:Obj,value:i64);
+    @objc("setHidden:") fn hide(o:Obj,value:bool);
+    @objc("setUserInteractionEnabled:") fn interactive(o:Obj,value:bool);
+    @objc("removeFromSuperview") fn remove(o:Obj);
+    @objc("setTintColor:") fn tint(o:Obj,col:Obj);
+    @objc("setTextColor:") fn ink(o:Obj,col:Obj);
+    @objc("setTextAlignment:") fn align(o:Obj,align:i64);
+    @objc("setText:") fn text(o:Obj,str_obj:Obj);
+    @objc("text") fn read(o:Obj) -> Option<Obj>;
+    @objc("setNumberOfLines:") fn lines(o:Obj,n:i64);
+    @objc("setAdjustsFontSizeToFitWidth:") fn shrink(o:Obj,value:bool);
+    @objc("setMinimumScaleFactor:") fn minimum(o:Obj,value:f64);
+    @objc("setPlaceholder:") fn hint(o:Obj,str_obj:Obj);
+    @objc("setSecureTextEntry:") fn secret(o:Obj,value:bool);
+    @objc("setTextContentType:") fn autofill(o:Obj,value:Obj);
+    @objc("setAutocorrectionType:") fn correct(o:Obj,mode:i64);
+    @objc("setAutocapitalizationType:") fn caps(o:Obj,mode:i64);
+    @objc("setKeyboardType:") fn keyboard(o:Obj,mode:i64);
+    @objc("setSpellCheckingType:") fn spelling(o:Obj,mode:i64);
+    @objc("setSmartQuotesType:") fn quotes(o:Obj,mode:i64);
+    @objc("setSmartDashesType:") fn dashes(o:Obj,mode:i64);
+    @objc("keyboardLayoutGuide") fn guide(o:Obj) -> Obj;
+    @objc("layoutFrame") fn layout(o:Obj) -> BoxRect;
+    @objc("endEditing:") fn end(o:Obj,force:bool) -> bool;
+    @objc("becomeFirstResponder") fn focus(o:Obj) -> bool;
+    @objc("isFirstResponder") fn focused(o:Obj) -> bool;
+    @objc("setOn:") fn toggle(o:Obj,value:bool);
+    @objc("isOn") fn on(o:Obj) -> bool;
+    @objc("setOnTintColor:") fn on_tint(o:Obj,col:Obj);
+    @objc("systemImageNamed:") fn symbol_image(o:Obj,name:Obj) -> Option<Obj>;
+    @objc("imageNamed:") fn asset(o:Obj,name:Obj) -> Option<Obj>;
+    @objc("setImage:") fn image(o:Obj,value:Obj);
+    @objc("setTag:") fn tag(o:Obj,n:i64);
+    @objc("viewWithTag:") fn find(o:Obj,n:i64) -> Option<Obj>;
+    @objc("setAccessibilityIdentifier:") fn identify(o:Obj,name:Obj);
+    @objc("accessibilityIdentifier") fn identifier(o:Obj) -> Obj;
+    @objc("setAccessibilityLabel:") fn describe(o:Obj,name:Obj);
+    @objc("addTarget:action:forControlEvents:") fn bind(o:Obj,target:Obj,sel:u64,events:u64);
+    @objc("generalPasteboard") fn general(cls:Obj) -> Obj;
+    @objc("setData:forPasteboardType:") fn copy(o:Obj,data:Obj,kind:Obj);
+    @objc("string") fn paste(o:Obj) -> Option<Obj>;
+    @objc_class("NSMutableDictionary") fn dictionaries() -> Obj;
+    @objc("setObject:forKey:") fn set(o:Obj,value:Obj,key:Obj);
+    fn lookup(query:Obj,mut result:u64) -> i32 = "SecItemCopyMatching";
+    fn insert(attrs:Obj,result:u64) -> i32 = "SecItemAdd";
+    fn change(query:Obj,attrs:Obj) -> i32 = "SecItemUpdate";
+    fn erase(query:Obj) -> i32 = "SecItemDelete";
+    @objc_class("UITapGestureRecognizer") fn taps() -> Obj;
+    @objc_class("UILongPressGestureRecognizer") fn holds() -> Obj;
+    @objc_class("UIPanGestureRecognizer") fn pans() -> Obj;
+    @objc_class("UIPinchGestureRecognizer") fn pinches() -> Obj;
+    @objc("initWithTarget:action:") fn gesture(o:Obj,target:Obj,sel:u64) -> Obj;
+    @objc("setMinimumNumberOfTouches:") fn min_touches(o:Obj,n:u64);
+    @objc("setMaximumNumberOfTouches:") fn max_touches(o:Obj,n:u64);
+    @objc("setName:") fn name(o:Obj,s:Obj);
+    @objc("name") fn action(o:Obj) -> Obj;
+    @objc("addGestureRecognizer:") fn listen(view:Obj,gesture:Obj);
+    @objc("locationInView:") fn position(o:Obj,v:Obj) -> Point;
+    @objc("translationInView:") fn motion(o:Obj,v:Obj) -> Point;
+    @objc("setTranslation:inView:") fn reset(o:Obj,p:Point,v:Obj);
+    @objc("scale") fn factor(o:Obj) -> f64;
+    @objc("setScale:") fn set_factor(o:Obj,n:f64);
+    @objc("state") fn state(o:Obj) -> i64;
+    @objc("allObjects") fn all(o:Obj) -> Obj;
+    @objc("key") fn key(o:Obj) -> Option<Obj>;
+    @objc("keyCode") fn code(o:Obj) -> u64;
+    @objc("modifierFlags") fn flags(o:Obj) -> u64;
+}
+
+priv fn constant(name:std.ffi.CStr) -> Obj needs { UIKit } {
+    let addr = UIKit.symbol(std.u64.MAX-1,name)
+    assert addr != 0
+    let value = 0u64
+    let _ = UIKit.read_symbol(mut value,addr,8)
+    Obj { raw:value }
+}
+
+priv fn selector(name:str) -> u64 needs { Mac,UI } { UI.selector(ns(name)) }
+
+priv fn method(cls:Obj,name:str,imp:std.ffi.CStr,types:std.ffi.CStr) needs { Mac,UI,UIKit } {
+    let addr = UIKit.symbol(std.u64.MAX-1,imp)
+    assert addr != 0
+    let added = UIKit.method(cls,selector(name),addr,types)
+    assert added
+}
+
+@export("lifeline_main") pub fn ios_main(argc:i32,argv:u64) -> i32 {
+    provide { Mac,UI,UIKit } {
+        let pool = Mac.pool()
+        let app = UIKit.class_pair(UIKit.responder(),c"LifelineApp",0)
+        if UIKit.protocol_named(c"UIApplicationDelegate") is .Some(proto) { let _ = UIKit.adopt(app,proto) }
+        UIKit.register(app)
+        let scene = UIKit.class_pair(UIKit.responder(),c"LifelineScene",0)
+        if UIKit.protocol_named(c"UIWindowSceneDelegate") is .Some(proto) { let _ = UIKit.adopt(scene,proto) }
+        method(scene,"scene:willConnectToSession:options:",c"lifeline_connect",c"v@:@@@")
+        method(scene,"window",c"lifeline_window",c"@@:")
+        for name in ["frame:","button:","gesture:","typing:","enter:","sceneWillResignActive:","sceneDidEnterBackground:","sceneDidBecomeActive:","sceneDidDisconnect:"] {
+            method(scene,name,c"lifeline_event",c"v@:@")
+        }
+        let controller = UIKit.class_pair(UIKit.controllers(),c"LifelineController",0)
+        for name in ["pressesBegan:withEvent:","pressesEnded:withEvent:","pressesCancelled:withEvent:"] {
+            method(controller,name,c"lifeline_presses",c"v@:@@")
+        }
+        UIKit.register(controller)
+        UIKit.register(scene)
+        Mac.drain(pool)
+        UIKit.run(argc,argv,0,ns("LifelineApp"))
+    }
+}
+
+@export("lifeline_window") pub fn ios_window(delegate:u64,_cmd:u64) -> u64 {
+    provide { Mac,UI,UIKit } {
+        if UIKit.attached(Obj {raw:delegate},selector("window")) is .Some(win) { return win.raw }
+        0
+    }
+}
+
+priv linear struct Mobile {
+    d:Desktop,links:Vec<Link>,tasks:Tasks,u:TouchState,display:Obj,
+}
+
+@export("lifeline_connect") pub fn ios_connect(owner:u64,_cmd:u64,scene:u64,_session:u64,_options:u64) {
+    provide { Mac,UI,UIKit } {
+        let delegate = Obj { raw:owner }
+        let win = UIKit.window(Mac.alloc(UIKit.windows()),Obj {raw:scene})
+        defer Mac.release(win)
+        UIKit.attach(delegate,selector("window"),win,1)
+        let controller = Mac.init(Mac.alloc(UIKit.get_class(c"LifelineController")))
+        defer Mac.release(controller)
+        UIKit.controller(win,controller)
+        UIKit.dark(win,2)
+        let root = UIKit.view(controller)
+        let app = UI.app(UIKit.apps())
+        let display = UIKit.display(UIKit.links(),delegate,selector("frame:"))
+        UI.bg(root,tint(CANVAS))
+        let keyboard = child(root,UIKit.fields(),rect(-20.0,0.0,1.0,1.0))
+        typing(keyboard)
+        UIKit.keyboard(keyboard,1)
+        UIKit.text(keyboard,ns(" "))
+        UIKit.bind(keyboard,delegate,selector("typing:"),131072)
+        UIKit.bind(keyboard,delegate,selector("enter:"),524288)
+        let state = Mobile {
+            d:Desktop { app, window:win, root },links:Vec.new_linear<Link>(),
+            tasks:new_tasks(),
+            u:TouchState { target:delegate,keyboard },display,
+        }
+        provide { std.sys.Host,std.sys.Threads.Live,Network,Video } {
+            open_saved(mut state) catch { Error { message } => notify(mut state.d,message) }
+        }
+        UIKit.fps(display,if state.d.tiles.is_empty() { 15 } else { 60 })
+        let raw = match std.hot.try_box_new(move state) {
+            .Ok(id) => id,
+            .Err(m) => {
+                let Mobile { links, tasks, .. } = move m
+                close_all(move links)
+                finish_tasks(move tasks)
+                return
+            },
+        }
+        UIKit.attach(app,selector("lifelineState"),UIKit.number(Mac.nums(),raw),1)
+        UIKit.show(win)
+        UIKit.schedule(display,UIKit.run_loop(UIKit.loops()),constant(c"kCFRunLoopCommonModes"))
+    }
+}
+
+@export("lifeline_presses") pub fn ios_presses(sender:u64,cmd:u64,arg:u64,_event:u64) {
+    ios_event(sender,cmd,arg)
+}
+
+@export("lifeline_event") pub fn ios_event(_sender:u64,cmd:u64,arg:u64) {
+    provide { Mac,UI,UIKit,Video,Network,Vision,std.sys.Host,std.sys.Threads.Live,std.os.Libc } {
+        let app = UI.app(UIKit.apps())
+        let .Some(boxed) = UIKit.attached(app,selector("lifelineState")) else { return }
+        let raw = UIKit.raw(boxed)
+        // UIKit may synchronously re-enter a responder while changing focus.
+        if cmd == selector("sceneDidDisconnect:") {
+            let .Some(m) = std.hot.try_box_into_inner<Mobile>(raw) else { return }
+            UIKit.invalidate(m.display)
+            release_input(mut m.d,m.links.view_linear())
+            clear_tiles(mut m.d)
+            let Mobile { links,tasks,.. } = move m
+            close_all(move links)
+            finish_tasks(move tasks)
+            return
+        }
+        let .Some(m) = std.hot.try_box_take<Mobile>(raw) else { return }
+        route_touch(mut m,cmd,Obj {raw:arg}) catch { Error { message } => notify(mut m.d,message) }
+        if m.d.remove || m.d.pending.is_some() {
+            edit_connections(mut m.d,mut m.links,mut m.tasks) catch { Error { message } => notify(mut m.d,message) }
+            UIKit.fps(m.display,if m.d.tiles.is_empty() { 15 } else { 60 })
+            m.u.signature = ""
+        }
+        if m.u.active {
+            if m.u.software && (!m.d.held || !UIKit.focused(m.u.keyboard)) {
+                dismiss(mut m.d,mut m.u)
+                release_input(mut m.d,m.links.view_linear())
+            }
+            render_touch(mut m.d,mut m.u,m.links.view_linear())
+        }
+        std.hot.box_put(raw,move m)
+    }
+}
+
+priv fn route_touch(mut m:Mobile,cmd:u64,arg:Obj)
+    needs { Mac,UI,UIKit,Video,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
+    if cmd == selector("sceneWillResignActive:") || cmd == selector("sceneDidEnterBackground:") {
+        release_input(mut m.d,m.links.view_linear())
+        m.u.active = false
+        m.d.focused = false
+        UIKit.hide(m.d.root,true)
+        if cmd == selector("sceneDidEnterBackground:") && !m.u.suspended {
+            m.u.suspended = true
+            dismiss(mut m.d,mut m.u)
+            clear_view(m.d.root,100)
+            clear_view(m.d.root,200)
+            clear_view(m.d.root,400)
+            m.u.sheet = ""
+            m.u.signature = ""
+            m.d.history = 0
+            m.d.message = ""
+            for link in m.links.view_linear() { let _ = link.command.try_send(.Suspend) }
+            for i in 0..m.d.tiles.len() {
+                m.d.tiles[i].history.clear()
+                if m.d.tiles[i].thumb is .Some(img) { Mac.free(img); m.d.tiles[i].thumb = .None }
+                Video.flush(m.d.tiles[i].player.layer)
+                received(mut m.d,i,.Offline("Reconnecting…"),now())
+            }
+        }
+        return
+    }
+    if cmd == selector("sceneDidBecomeActive:") {
+        if m.u.suspended {
+            for link in m.links.view_linear() {
+                // Older frames cannot re-enable control while we reconnect.
+                while link.events.try_recv() is .Ok(_) {}
+                let _ = link.command.try_send(.Resume)
+            }
+            m.u.suspended = false
+        }
+        m.u.active = true
+        m.d.focused = true
+        m.d.dirty = true
+        UIKit.hide(m.d.root,false)
+        return
+    }
+    if !m.u.active { return }
+    if cmd == selector("frame:") {
+        let items = poll_sessions(mut m.d,m.links.view_linear(),mut m.tasks,now(),false)
+        while !items.is_empty() { touch_delivery(mut m.d,items.pop() ?? break) }
+        return
+    }
+    gate(mut m.d,m.links.view_linear(),now())
+    if cmd == selector("button:") { touch_command(mut m,string_of(UIKit.identifier(arg)))? }
+    else if cmd == selector("gesture:") { handle_gesture(mut m.d,mut m.u,m.links.view_linear(),arg)? }
+    else if cmd == selector("typing:") || cmd == selector("enter:") {
+        if m.d.held && m.u.software { type_key(mut m.d,m.links.view_linear(),arg,cmd == selector("enter:")) }
+    } else { hardware_keys(mut m,arg,cmd == selector("pressesBegan:withEvent:"))? }
+}

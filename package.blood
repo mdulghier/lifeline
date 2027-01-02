@@ -1,5 +1,6 @@
 Package {
     name: "lifeline"
+    src: "src"
     toolchain: "0.0.29"
     entry: "lifeline.main"
     grants: [

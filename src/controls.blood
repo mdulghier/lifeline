@@ -9,7 +9,7 @@ priv fn question(title: str, hint: str, ok: str) -> str needs { Mac,UI } {
     fields[0].trim()
 }
 
-priv fn action(mut d: Desktop, links: [Link],mut tasks: Tasks, command: str, index: u64 = 0)
+priv fn action(mut d: Desktop, links: [Link],mut tasks: DesktopTasks, command: str, index: u64 = 0)
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs }
     fails { Error } {
     let cmd = command.clone()
@@ -114,6 +114,92 @@ priv fn action(mut d: Desktop, links: [Link],mut tasks: Tasks, command: str, ind
     }
     if cmd == "relative" { d.tiles[i].relative = !d.tiles[i].relative; return }
     if cmd == "zoom" || cmd == "fit" { d.zoom = cmd == "zoom"; return }
+    if has_word(cmd,"unwatch|record|rewind") { history_action(mut d,cmd)?; return }
+    if cmd == "teach" {
+        if dialog("Teach a watch","Enter a label and two short screen lines. These examples will be stored locally. Omit private information.","Teach",["Label","A matching line","A similar line that is not a match"]) is .Some(fields) {
+            teach_pair(fields[0],fields[1],fields[2])?
+            notify(mut d,"Use @${fields[0]} in Watch for text")
+        }
+        return
+    }
+    if cmd == "watchtext" || cmd == "watchquery" || cmd == "installer" {
+        let term = if cmd == "installer" { "Reboot Now" } else if cmd == "watchquery" { query.clone() }
+            else { question("Watch $name","Notify when text or a learned @label matches twice.","Watch") }
+        if !term.is_empty() { start_watch(mut d,term) }
+        return
+    }
+    if d.history > 0 {
+        if cmd == "capture" {
+            let path = capture_path(name)?
+            let n = d.tiles[i].history.len()
+            if d.history <= n { image_file(d.tiles[i].history[n-d.history],path)?; notify(mut d,path) }
+            return
+        }
+        fail Error { message: "Return to live video first" }
+    }
+    if cmd == "status" { submit(mut d,mut tasks.sessions,i,"status"); return }
+    if !d.tiles[i].live { fail Error { message: "No live video" } }
+    if cmd == "capture" { submit(mut d,mut tasks.sessions,i,"capture",capture_path(name)?); return }
+    if cmd == "copyimage" || cmd == "see" { submit(mut d,mut tasks.sessions,i,cmd); return }
+    if cmd == "secure" || cmd == "query" || cmd == "ask" || cmd == "navigate" {
+        let term = match cmd {
+            "secure" => "Secure Boot", "query" => query.clone(),
+            _ => question("Firmware on $name","Name a setting on this English keyboard-driven BIOS.","Continue"),
+        }
+        if term.is_empty() { return }
+        if cmd == "navigate" {
+            if confirm("Navigate on $name?","Send checked menu keys to find “$term”. Leave settings unchanged.","Navigate") {
+                submit(mut d,mut tasks.sessions,i,"navigate",term)
+            }
+        } else { submit(mut d,mut tasks.sessions,i,"ask",term) }
+        return
+    }
+    if cmd.starts_with("edid ") {
+        let size = cmd[5..cmd.len()].clone()
+        if confirm("Advertise $size on $name?","Video may drop. The target chooses its output and may require a restart.","Apply EDID") {
+            submit(mut d,mut tasks.sessions,i,"resolution",size)
+        }
+        return
+    }
+    if cmd == "mount" {
+        let iso = question("Mount on $name","Enter the name of an ISO stored on this Comet.","Mount read-only")
+        if !iso.is_empty() { submit(mut d,mut tasks.sessions,i,"mount",iso) }
+        return
+    }
+    if cmd == "eject" {
+        if confirm("Eject media on $name?","This disconnects the virtual drive.","Eject") { submit(mut d,mut tasks.sessions,i,"eject") }
+        return
+    }
+    if !d.tiles[i].usb { fail Error { message: "USB input is disconnected" } }
+    if cmd == "optype" {
+        let machine = d.tiles[i].machine.clone()
+        show_picker(mut d,mut tasks,machine,false)?
+        return
+    }
+    if cmd == "paste" {
+        let .Some(str_obj) = UI.paste(UI.pasteboard(UI.boards()),ns("public.utf8-plain-text")) else { fail Error { message:"Clipboard has no text" } }
+        let text = paste_text(string_of(str_obj))?
+        if confirm("Type into $name?","${text.len()} characters, ${text.lines().len()} lines. Uses the Comet keymap. Interior line breaks press Enter. Trailing returns removed.","Type text") {
+            submit(mut d,mut tasks.sessions,i,"type",text)
+        }
+    } else {
+        let key = if cmd == "cad" { "Ctrl+Alt+Delete" } else if cmd == "chord" { question("Send keys to $name","Use a chord such as Ctrl+Alt+F2.","Continue") }
+            else if cmd.starts_with("key ") { cmd[4..cmd.len()].clone() } else { "" }
+        if key.is_empty() { return }
+        let _ = key_path(key)?
+        if (cmd == "cad" || cmd == "chord") && !confirm("Send $key to $name?","The target may restart immediately.","Send keys") { return }
+        submit(mut d,mut tasks.sessions,i,"key",key)
+    }
+}
+
+priv fn capture_path(name: str) -> str needs { std.sys.Env,std.sys.Clock } fails { Error } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { fail Error { message:"Missing home directory" } }
+    "$home/Pictures/$name-${std.time.wall_ns()/1000000}.png"
+}
+
+priv fn history_action(mut d: Desktop,cmd: str) needs { std.sys.Clock } fails { Error } {
+    let i = d.active
     if cmd == "unwatch" { d.tiles[i].watch = ""; d.tiles[i].matched = false; return }
     if cmd == "record" {
         d.tiles[i].record = !d.tiles[i].record
@@ -128,89 +214,12 @@ priv fn action(mut d: Desktop, links: [Link],mut tasks: Tasks, command: str, ind
         d.history = 1
         return
     }
-    if cmd == "teach" {
-        if dialog("Teach a watch","Enter a label and two short screen lines. These examples will be stored locally. Omit private information.","Teach",["Label","A matching line","A similar line that is not a match"]) is .Some(fields) {
-            teach_pair(fields[0],fields[1],fields[2])?
-            notify(mut d,"Use @${fields[0]} in Watch for text")
-        }
-        return
-    }
-    if cmd == "watchtext" || cmd == "watchquery" || cmd == "installer" {
-        let term = if cmd == "installer" { "Reboot Now" } else if cmd == "watchquery" { query.clone() }
-            else { question("Watch $name","Notify when text or a learned @label matches twice.","Watch") }
-        if !term.is_empty() {
-            d.tiles[i].watch = term.clone()
-            d.tiles[i].matched = false
-            notify(mut d,"Watching $name for “$term”")
-        }
-        return
-    }
-    if d.history > 0 {
-        if cmd == "capture" {
-            let path = capture_path(name)?
-            let n = d.tiles[i].history.len()
-            if d.history <= n { image_file(d.tiles[i].history[n-d.history],path)?; notify(mut d,path) }
-            return
-        }
-        fail Error { message: "Return to live video first" }
-    }
-    if cmd == "status" { submit(mut d,mut tasks,i,"status"); return }
-    if !d.tiles[i].live { fail Error { message: "No live video" } }
-    if cmd == "capture" { submit(mut d,mut tasks,i,"capture",capture_path(name)?); return }
-    if cmd == "copyimage" || cmd == "see" { submit(mut d,mut tasks,i,cmd); return }
-    if cmd == "secure" || cmd == "query" || cmd == "ask" || cmd == "navigate" {
-        let term = match cmd {
-            "secure" => "Secure Boot", "query" => query.clone(),
-            _ => question("Firmware on $name","Name a setting on this English keyboard-driven BIOS.","Continue"),
-        }
-        if term.is_empty() { return }
-        if cmd == "navigate" {
-            if confirm("Navigate on $name?","Send checked menu keys to find “$term”. Leave settings unchanged.","Navigate") {
-                submit(mut d,mut tasks,i,"navigate",term)
-            }
-        } else { submit(mut d,mut tasks,i,"ask",term) }
-        return
-    }
-    if cmd.starts_with("edid ") {
-        let size = cmd[5..cmd.len()].clone()
-        if confirm("Advertise $size on $name?","Video may drop. The target chooses its output and may require a restart.","Apply EDID") {
-            submit(mut d,mut tasks,i,"resolution",size)
-        }
-        return
-    }
-    if cmd == "mount" {
-        let iso = question("Mount on $name","Enter the name of an ISO stored on this Comet.","Mount read-only")
-        if !iso.is_empty() { submit(mut d,mut tasks,i,"mount",iso) }
-        return
-    }
-    if cmd == "eject" {
-        if confirm("Eject media on $name?","This disconnects the virtual drive.","Eject") { submit(mut d,mut tasks,i,"eject") }
-        return
-    }
-    if !d.tiles[i].usb { fail Error { message: "USB input is disconnected" } }
-    if cmd == "optype" {
-        let machine = d.tiles[i].machine.clone()
-        show_picker(mut d,mut tasks,machine,false)?
-        return
-    }
-    if cmd == "paste" {
-        let .Some(str_obj) = UI.paste(UI.pasteboard(UI.boards()),ns("public.utf8-plain-text")) else { fail Error { message:"Clipboard has no text" } }
-        let text = paste_text(string_of(str_obj))?
-        if confirm("Type into $name?","${text.len()} characters, ${text.lines().len()} lines. Uses the Comet keymap. Interior line breaks press Enter. Trailing returns removed.","Type text") {
-            submit(mut d,mut tasks,i,"type",text)
-        }
-    } else {
-        let key = if cmd == "cad" { "Ctrl+Alt+Delete" } else if cmd == "chord" { question("Send keys to $name","Use a chord such as Ctrl+Alt+F2.","Continue") }
-            else if cmd.starts_with("key ") { cmd[4..cmd.len()].clone() } else { "" }
-        if key.is_empty() { return }
-        let _ = key_path(key)?
-        if (cmd == "cad" || cmd == "chord") && !confirm("Send $key to $name?","The target may restart immediately.","Send keys") { return }
-        submit(mut d,mut tasks,i,"key",key)
-    }
 }
 
-priv fn capture_path(name: str) -> str needs { std.sys.Env,std.sys.Clock } fails { Error } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    if home.is_empty() { fail Error { message:"Missing home directory" } }
-    "$home/Pictures/$name-${std.time.wall_ns()/1000000}.png"
+priv fn start_watch(mut d: Desktop,term: str) needs { std.sys.Clock } {
+    let i = d.active
+    d.tiles[i].watch = term.clone()
+    d.tiles[i].matched = false
+    d.tiles[i].check_at = 0
+    notify(mut d,"Watching ${d.tiles[i].machine.name} for “$term”")
 }

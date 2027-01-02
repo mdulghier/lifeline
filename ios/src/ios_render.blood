@@ -1,0 +1,96 @@
+namespace lifeline
+
+// Update telemetry in place. Replacing controls while a gesture or text input
+// is in progress would interrupt it, even if the new controls looked identical.
+priv fn render_touch(mut d:Desktop,mut u:TouchState,links:[Link]) needs { Mac,UI,UIKit } {
+    let b = UI.bounds(d.root)
+    // UIEdgeInsets uses the same four CGFloat fields as BoxRect, ordered
+    // top, left, bottom, right. Keep controls clear of the landscape cutout.
+    let safe = UIKit.insets(d.root)
+    let width = b.w-safe.y-safe.h
+    let guide = UIKit.layout(UIKit.guide(d.root))
+    let bottom = if guide.h > safe.w && guide.y > 0.0 { b.h-guide.y } else { safe.w }
+    let h = b.h-safe.x-bottom
+    if width < 150.0 || h < 100.0 { return }
+    let reflow = d.w != width
+    let resized = reflow || u.left != safe.y || d.h != b.h || u.top != safe.x || u.bottom != bottom
+    if !d.dirty && !resized { return }
+    u.left = safe.y
+    d.w = width
+    d.h = b.h
+    d.scale = UIKit.scale(d.root)
+    u.top = safe.x
+    u.bottom = bottom
+    d.dirty = false
+    if d.tiles.is_empty() { d.menu = "add" }
+    UI.begin(UI.transactions())
+    UI.disable(UI.transactions(),true)
+    defer UI.commit(UI.transactions())
+    let key = "${d.active}/${d.wall}/${d.held}/${d.flow}/${d.history}/${u.fullscreen}/${u.software}"
+    for t in d.tiles {
+        key.push("|${t.machine.host}/${t.live}/${t.player.w}/${t.player.h}/${t.record}/${t.watch}")
+    }
+    if resized || key != u.signature {
+        if d.buttons != 0 { settle(mut d,links) }
+        u.signature = move key
+        clear_view(d.root,100)
+        let v = panel(d.root,rect(u.left,u.top,d.w,h),CANVAS)
+        UIKit.tag(v,100)
+        UIKit.behind(d.root,v)
+        if !d.tiles.is_empty() {
+            if d.wall { touch_overview(d,u,v,h) }
+            else { console_layout(mut d,mut u,v,h) }
+        }
+    }
+    for i in 0..d.tiles.len() {
+        let t = d.tiles[i]
+        let tag = 1000+2*i.to_i64()
+        if !t.live && UIKit.find(d.root,tag) is .Some(status) { UIKit.text(status,ns(t.status)) }
+        if UIKit.find(d.root,tag+1) is .Some(stats) {
+            let line = if !t.live || t.latency == 0 { "" }
+                else if UI.bounds(stats).w > 100.0 { "${t.rate} fps   ·   ${t.latency} ms" }
+                else { "${t.latency} ms" }
+            UIKit.text(stats,ns(line))
+        }
+    }
+    if UIKit.find(d.root,102) is .Some(label_view) && !d.tiles.is_empty() {
+        let t = d.tiles[d.active]
+        let usb = if t.usb { "USB" } else { "USB off" }
+        let line = if t.live { "${t.player.w} × ${t.player.h}   ·   ${t.rate} fps   ·   ${t.latency} ms   ·   $usb" } else { t.status.clone() }
+        UIKit.text(label_view,ns(line))
+    }
+    if d.menu != u.sheet {
+        clear_view(d.root,200)
+        u.sheet = d.menu.clone()
+        if !d.menu.is_empty() { draw_sheet(d,u,h) }
+    } else if reflow && !u.sheet.is_empty() {
+        reflow_sheet(d,u,h)
+    } else if resized && !u.sheet.is_empty() {
+        if UIKit.find(d.root,200) is .Some(overlay) { UI.frame(overlay,b) }
+        place_sheet(d,u,h)
+    }
+    clear_view(d.root,400)
+    if !d.message.is_empty() {
+        let w = std.f64.min(560.0,d.w-36.0)
+        let toast = panel(d.root,rect(u.left+(d.w-w)/2.0,u.top+5.0,w,64.0),0x38363c,16.0)
+        UIKit.tag(toast,400)
+        UIKit.interactive(toast,false)
+        let _ = caption(toast,rect(12.0,0.0,w-24.0,64.0),d.message,15.0,WHITE,0.15,true,3)
+    }
+}
+
+priv fn touch_delivery(mut d:Desktop,move item:Delivery) needs { Mac,UIKit,std.sys.Clock } {
+    let Delivery { name,action,reply } = move item
+    if action == "copyimage" {
+        let data = Mac.data(0,reply.jpeg)
+        defer Mac.free(data)
+        UIKit.copy(UIKit.general(UIKit.boards()),data,ns("public.jpeg"))
+        notify(mut d,"$name  ·  Image copied")
+    } else if action == "see" {
+        UIKit.write_text(UIKit.general(UIKit.boards()),ns(reply.text))
+        notify(mut d,"$name  ·  Screen text copied")
+    } else if action == "ask" {
+        notify(mut d,"$name  ·  ${reply.text}")
+        d.until = now()+16000
+    }
+}

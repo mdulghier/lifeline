@@ -1,0 +1,170 @@
+namespace lifeline
+
+priv fn open_saved(mut m:Mobile) needs { Mac,UIKit,Network,Video,std.sys.Threads,std.sys.Clock,std.sys.Random,std.sys.Env,std.sys.Fs } fails { Error } {
+    let list = profiles()?
+    for machine in list {
+        let secret = saved_login(machine.host) ?? ""
+        m.d.pending = .Some(Opening { machine:machine.clone(),secret,temporary:false })
+        edit_connections(mut m.d,mut m.links,mut m.tasks)?
+    }
+    m.d.active = 0
+    m.d.wall = false
+}
+
+priv fn dismiss(mut d:Desktop,mut u:TouchState) needs { UIKit } {
+    let _ = UIKit.end(d.root,true)
+    u.software = false
+    u.value = ""
+    d.menu = ""
+    d.dirty = true
+}
+
+priv fn touch_job(mut m:Mobile,cmd:str,arg:str = "")
+    needs { Mac,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
+    let i = m.d.active
+    if cmd != "status" && (!m.d.tiles[i].live || m.d.history != 0) { fail Error { message:"Return to live video first" } }
+    if has_word(cmd,"type|key") && !m.d.tiles[i].usb { fail Error { message:"USB input is disconnected" } }
+    if m.d.tiles[i].busy { fail Error { message:"Wait for the current action to finish" } }
+    submit(mut m.d,mut m.tasks,i,cmd,arg)
+}
+
+priv fn connect_form(mut d:Desktop) needs { Mac,UIKit,std.sys.Env,std.sys.Fs } fails { Error } {
+    let machine = Machine { name:field(d.root,301).trim(),host:std.text.ascii_lower_str(field(d.root,302).trim()) }
+    let secret = field(d.root,303)
+    validate(machine,secret)?
+    for t in d.tiles {
+        if t.machine.name == machine.name || t.machine.host == machine.host { fail Error { message:"Already connected. Choose Update login instead." } }
+    }
+    let .Some(toggle) = UIKit.find(d.root,304) else { return }
+    let temporary = !UIKit.on(toggle)
+    if !temporary {
+        let updated = updated_profiles(profiles()?,machine,secret)?
+        store_login(machine.host,secret)?
+        save_list(updated)?
+    }
+    d.pending = .Some(Opening { machine,secret,temporary })
+}
+
+priv fn touch_command(mut m:Mobile,action:str)
+    needs { Mac,UI,UIKit,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs }
+    fails { Error } {
+    let i = m.d.active
+    let cmd = if action == "submit" { m.d.menu.clone() } else { action.clone() }
+    m.d.dirty = true
+    m.d.message = ""
+    if cmd == "full" { m.u.fullscreen = !m.u.fullscreen; reset_zoom(mut m.u); return }
+    if cmd == "keyboard" && !m.u.software {
+        touch_control(mut m.d,m.links.view_linear())?
+        m.u.software = UIKit.focus(m.u.keyboard)
+        return
+    }
+    if cmd == "control" && !m.d.held && m.d.history == 0 {
+        touch_control(mut m.d,m.links.view_linear())?
+        return
+    }
+    if cmd == "left" || cmd == "right" {
+        if m.d.held { click_mouse(m.d,m.links.view_linear(),cmd) }
+        else { touch_control(mut m.d,m.links.view_linear())? }
+        return
+    }
+    release_input(mut m.d,m.links.view_linear())
+    if action != "submit" {
+        dismiss(mut m.d,mut m.u)
+        if has_word(cmd,"keyboard|cancel") { return }
+        if cmd == "control" { m.d.history = 0; return }
+        if cmd == "overview" || cmd.starts_with("select ") {
+            reset_zoom(mut m.u)
+            m.u.fullscreen = false
+            m.d.history = 0
+            m.d.wall = cmd == "overview"
+            if !m.d.wall {
+                let index = std.num.parse_u64(cmd[7..cmd.len()]) ?? i
+                if index < m.d.tiles.len() { m.d.active = index }
+            }
+            return
+        }
+        if cmd == "add" || cmd == "search" { m.d.menu = cmd; return }
+        if m.d.tiles.is_empty() { return }
+        if cmd == "older" || cmd == "newer" {
+            if cmd == "older" && m.d.history < m.d.tiles[i].history.len() { m.d.history += 1 }
+            if cmd == "newer" && m.d.history > 0 { m.d.history -= 1 }
+            return
+        }
+        if m.d.history > 0 && cmd == "capture" {
+            let frames = m.d.tiles[i].history
+            if m.d.history <= frames.len() {
+                let data = Mac.data(0,frames[frames.len()-m.d.history])
+                defer Mac.free(data)
+                UIKit.copy(UIKit.general(UIKit.boards()),data,ns("public.jpeg"))
+                notify(mut m.d,"Frame copied")
+            }
+            return
+        }
+        if has_word(cmd,"record|rewind|unwatch") { history_action(mut m.d,cmd)?; return }
+        if cmd.starts_with("key ") { touch_job(mut m,"key",cmd[4..cmd.len()])?; return }
+        if has_word(cmd,"status|copyimage|see") { touch_job(mut m,cmd)?; return }
+        if cmd.starts_with("mode ") { m.u.value = cmd[5..cmd.len()].clone(); m.d.menu = "mode"; return }
+        if cmd == "reconnect" && m.d.tiles[i].temporary { m.d.menu = "update"; return }
+        if cmd == "paste" && UIKit.paste(UIKit.general(UIKit.boards())) is .Some(text) { m.u.value = string_of(text) }
+        if !has_word(cmd,"reconnect|remove") { m.d.menu = cmd; return }
+    }
+    let value = field(m.d.root,301)
+    let term = value.trim()
+    if cmd == "add" { connect_form(mut m.d)? }
+    else if cmd == "search" {
+        if term.is_empty() { fail Error { message:"Enter a machine name or host" } }
+        let query = std.text.ascii_lower_str(term)
+        let found = for j in 0..m.d.tiles.len() {
+            let machine = m.d.tiles[j].machine
+            if std.text.ascii_lower_str(machine.name).contains(query) || machine.host.contains(query) {
+                m.d.active = j
+                m.d.wall = false
+                m.d.history = 0
+                break true
+            }
+        } else { false }
+        if !found { fail Error { message:"No matching machine" } }
+    } else if has_word(cmd,"update|reconnect|remove|forget") {
+        let t = m.d.tiles[i]
+        if t.busy { fail Error { message:"Wait for the current action to finish" } }
+        if cmd == "remove" || cmd == "forget" {
+            if !t.temporary { forget_login(t.machine.host)? }
+            m.d.remove = true
+        } else {
+            let secret = if cmd == "update" { value.clone() } else { saved_login(t.machine.host)? }
+            validate(t.machine,secret)?
+            if !t.temporary && cmd == "update" { store_login(t.machine.host,secret)? }
+            m.d.pending = .Some(Opening { machine:t.machine.clone(),secret,temporary:t.temporary })
+            m.d.reconnect = true
+        }
+    } else if cmd == "watchtext" || cmd == "teach" {
+        if term.is_empty() { fail Error { message:"Enter text or a watch label" } }
+        if cmd == "teach" { teach_pair(term,field(m.d.root,302),field(m.d.root,303))? }
+        let rule = if cmd == "teach" { "@$term" } else { term.clone() }
+        start_watch(mut m.d,rule)
+    } else if cmd == "paste" {
+        m.u.value = paste_text(value)?
+        m.d.menu = "review"
+        let _ = UIKit.end(m.d.root,true)
+        return
+    } else if cmd == "review" {
+        let text = m.u.value.clone()
+        touch_job(mut m,"type",text)?
+    } else if cmd == "password" {
+        let buf = std.bytes.Bytes.new()
+        buf.push_str(value)
+        touch_job(mut m,"type",field_password(move buf,true)?)?
+    } else if cmd == "chord" || cmd == "restart" {
+        let key = if cmd == "restart" { "Ctrl+Alt+Delete" } else { term.clone() }
+        let _ = key_path(key)?
+        touch_job(mut m,"key",key)?
+    } else if cmd == "mode" {
+        let mode = m.u.value.clone()
+        touch_job(mut m,"resolution",mode)?
+    } else if has_word(cmd,"ask|mount|eject") {
+        if cmd != "eject" && term.is_empty() { fail Error { message:"Enter a name first" } }
+        touch_job(mut m,cmd,term)?
+    }
+    dismiss(mut m.d,mut m.u)
+    reset_zoom(mut m.u)
+}

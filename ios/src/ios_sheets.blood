@@ -1,0 +1,158 @@
+namespace lifeline
+
+priv struct Sheet {
+    title:str, hint:str = "", submit:str = "", inputs:Vec<str> = [],
+    rows:Vec<str> = [], secret:bool = false, editor:bool = false,
+}
+
+priv fn touch_sheet(d:Desktop,u:TouchState) -> Sheet {
+    let name = if d.tiles.is_empty() { "" } else { d.tiles[d.active].machine.name.clone() }
+    let menu = d.menu
+    if menu == "add" {
+        return Sheet { title:if d.tiles.is_empty() { "Connect a Comet" } else { "Add a machine" },
+            hint:"Use the HTTPS address of your GL.iNet Comet.",submit:"Connect",inputs:["Machine name","Hostname or address:port","Admin password"],secret:true }
+    }
+    if menu == "search" { return Sheet { title:"Find a machine",inputs:["Machine name or host"],submit:"Open" } }
+    if menu == "more" {
+        let rows: Vec<str> = ["plus|Add a machine|add","magnifyingglass|Find a machine|search","lock|Type password|password",
+            "cpu|Find a firmware setting|ask","arrow.clockwise|Reconnect|reconnect","key|Update login|update","trash|Remove machine|forget"]
+        if d.tiles[d.active].temporary { rows[6] = "xmark.circle|Disconnect|remove" }
+        return Sheet { title:name,hint:d.tiles[d.active].machine.host.clone(),rows }
+    }
+    if menu == "device" { return Sheet { title:"Media and display",hint:name,rows:[
+        "info.circle|Check device status|status","opticaldisc|Mount ISO read-only|mount","eject|Eject media|eject",
+        "display|1920 × 1080   ·   Full HD|mode 1920x1080","display|2560 × 1440   ·   QHD|mode 2560x1440","display|3840 × 2160   ·   4K|mode 3840x2160"] } }
+    if menu == "watch" {
+        let t = d.tiles[d.active]
+        let rule = if t.watch.is_empty() { "Notify after two matching frames." } else { "Watching $name for “${t.watch}”" }
+        let rows: Vec<str> = ["text.magnifyingglass|Watch for text or @label|watchtext","graduationcap|Teach a watch|teach"]
+        if !t.watch.is_empty() { rows.push("eye.slash|Stop watching|unwatch") }
+        if t.record { rows.push("clock.arrow.circlepath|Review recent frames|rewind"); rows.push("trash|Stop and clear history|record") }
+        else { rows.push("clock|Keep 15 recent frames in memory|record") }
+        return Sheet { title:"Watch",hint:rule,rows }
+    }
+    if menu == "keys" { return Sheet { title:"Send keys",hint:name,rows:["command|Custom chord|chord","power|Ctrl + Alt + Delete|restart"] } }
+    if menu == "capture" { return Sheet { title:"Capture",hint:name,rows:["photo|Copy snapshot|copyimage","text.viewfinder|Copy screen text|see"] } }
+    if menu == "update" { return Sheet { title:"Reconnect $name",hint:d.tiles[d.active].machine.host.clone(),submit:"Reconnect",inputs:["Admin password"],secret:true } }
+    if menu == "password" { return Sheet { title:"Type into $name",hint:"Use Password AutoFill or enter a password. No Return is sent.",submit:"Type password",inputs:["Password"],secret:true } }
+    if menu == "paste" { return Sheet { title:"Paste into $name",hint:"Review the text before sending. Trailing returns are removed.",submit:"Review",editor:true } }
+    if menu == "review" { return Sheet { title:"Type into $name?",hint:"${u.value.len()} characters. ${u.value.lines().len()-1} Return presses. The Comet uses its configured keymap.",submit:"Type text" } }
+    if menu == "chord" { return Sheet { title:"Custom chord",hint:"Send a shortcut to $name. Some shortcuts restart the target.",inputs:["Ctrl+Alt+F2"],submit:"Send keys" } }
+    if menu == "restart" { return Sheet { title:"Ctrl + Alt + Delete",hint:"$name may restart immediately.",submit:"Send keys" } }
+    if menu == "ask" { return Sheet { title:"Firmware guide",hint:"Read the current screen on $name and suggest the next key.",inputs:["Setting, e.g. Secure Boot"],submit:"Find setting" } }
+    if menu == "watchtext" { return Sheet { title:"Watch $name",hint:"Lifeline checks the screen while the app is open.",inputs:["Text or @label"],submit:"Start watching" } }
+    if menu == "teach" { return Sheet { title:"Teach a watch",hint:"Examples stay on this device. Omit private information.",inputs:["Label","A matching line","A similar line to ignore"],submit:"Save and watch" } }
+    if menu == "mount" { return Sheet { title:"Mount on $name",hint:"Enter the filename of a complete ISO already stored on the Comet.",inputs:["Image.iso"],submit:"Mount read-only" } }
+    if menu == "eject" { return Sheet { title:"Eject media?",hint:"Disconnect the virtual drive from $name.",submit:"Eject" } }
+    if menu == "mode" { return Sheet { title:"Advertise ${u.value}?",hint:"Video may drop. $name chooses its output and may need a restart.",submit:"Apply EDID" } }
+    Sheet { title:"Remove $name?",hint:"Disconnect and delete the saved login from this device.",submit:"Remove machine" }
+}
+
+priv fn sheet_height(d:Desktop,s:Sheet) -> f64 {
+    let h = 88.0+56.0*s.rows.len().to_f64()+59.0*s.inputs.len().to_f64()
+    if !s.hint.is_empty() { h += 50.0 }
+    if !s.submit.is_empty() { h += 62.0 }
+    if s.editor { h += 160.0 }
+    if d.menu == "add" { h += 66.0 }
+    if d.menu == "keys" { h += 264.0 }
+    h
+}
+
+priv fn place_sheet(d:Desktop,u:TouchState,h:f64) needs { UIKit,UI } {
+    let .Some(card) = UIKit.find(d.root,201) else { return }
+    let w = std.f64.min(d.w-24.0,472.0)
+    let available = std.f64.max(110.0,h-24.0)
+    let height = std.f64.min(available,sheet_height(d,touch_sheet(d,u)))
+    UI.frame(card,rect(u.left+(d.w-w)/2.0,u.top+(h-height)/2.0,w,height))
+    for i in 0..3 {
+        if UIKit.find(card,301+i.to_i64()) is .Some(v) && UIKit.focused(v) {
+            UIKit.reveal(card,rect(0.0,108.0+59.0*i.to_f64(),w,68.0),false)
+        }
+    }
+}
+
+priv fn draw_sheet(d:Desktop,u:TouchState,h:f64) needs { Mac,UI,UIKit } {
+    let s = touch_sheet(d,u)
+    let root = child(d.root,UIKit.views(),UI.bounds(d.root))
+    UIKit.tag(root,200)
+    UI.bg(root,tint(0x08070a,if d.tiles.is_empty() { 0.0 } else { 0.7 }))
+    let welcome = d.tiles.is_empty()
+    let w = std.f64.min(d.w-24.0,472.0)
+    let total = sheet_height(d,s)
+    let card = scroll(root,rect(0.0,0.0,w,total),w,total)
+    UIKit.tag(card,201)
+    UI.bg(card,tint(INSET))
+    UI.radius(UI.root(card),24.0)
+    outline(card,LINE,0.7)
+    place_sheet(d,u,h)
+    let width = w-40.0
+    if welcome { pictogram(card,rect(20.0,18.0,44.0,44.0),"Mark") }
+    else { touch(card,u.target,rect(w-58.0,12.0,44.0,44.0),"Close","cancel","xmark.circle.fill",0,MUTED) }
+    let _ = caption(card,rect(if welcome { 76.0 } else { 20.0 },12.0,w-96.0,52.0),s.title,24.0,WHITE,0.45)
+    let y = 66.0
+    if !s.hint.is_empty() {
+        let _ = caption(card,rect(20.0,y-6.0,width,48.0),s.hint,15.0,MUTED,0.0,false,2)
+        y += 50.0
+    }
+    for i in 0..s.inputs.len() {
+        entry(card,rect(20.0,y,width,50.0),301+i.to_i64(),s.inputs[i],s.secret && i+1 == s.inputs.len())
+        y += 59.0
+    }
+    if d.menu == "add" {
+        let _ = caption(card,rect(22.0,y,width-64.0,48.0),"Save login in Keychain",16.0)
+        let toggle = child(card,UIKit.toggles(),rect(w-74.0,y+9.0,51.0,31.0))
+        UIKit.toggle(toggle,true)
+        UIKit.tag(toggle,304)
+        UIKit.on_tint(toggle,tint(0x398766))
+        y += 66.0
+    }
+    if s.editor {
+        entry(card,rect(20.0,y,width,146.0),301,"",false,u.value,true)
+        y += 160.0
+    }
+    if d.menu == "keys" {
+        let keys = ["Esc","Tab","Enter","Delete","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","Left","Up","Down","Right"]
+        let dw = (width+6.0)/4.0
+        for i in 0..keys.len() {
+            touch(card,u.target,rect(20.0+(i%4).to_f64()*dw,y+(i/4).to_f64()*52.0,dw-6.0,46.0),keys[i],"key ${keys[i]}","",LINE)
+        }
+        y += 264.0
+    }
+    for row in s.rows {
+        let p = row.split("|")
+        let ink = if has_word(p[2],"forget|remove|restart|eject") { RED } else { WHITE }
+        let v = bind_button(card,u.target,rect(20.0,y,width,50.0),p[1],p[2])
+        UI.bg(v,tint(PANEL))
+        UI.radius(UI.root(v),12.0)
+        pictogram(v,rect(14.0,14.0,22.0,22.0),p[0],ink)
+        let _ = caption(v,rect(50.0,0.0,width-76.0,50.0),p[1],16.0,ink,0.14)
+        pictogram(v,rect(width-24.0,17.0,13.0,16.0),"chevron.right",MUTED)
+        y += 56.0
+    }
+    if !s.submit.is_empty() {
+        let danger = has_word(d.menu,"forget|restart|eject|mode")
+        touch(card,u.target,rect(20.0,y+6.0,width,50.0),s.submit,"submit","",if danger { RED } else { WHITE },CANVAS)
+    }
+}
+
+// Reflow a form when the Stage Manager window or orientation changes.
+// Keep in-progress fields, the Keychain switch and first responder local.
+priv fn reflow_sheet(d:Desktop,u:TouchState,h:f64) needs { Mac,UI,UIKit } {
+    let .Some(old) = UIKit.find(d.root,200) else { return }
+    let saved = Mac.retain(old)
+    defer Mac.release(saved)
+    let focus = 0i64
+    for i in 301..304 {
+        if UIKit.find(old,i.to_i64()) is .Some(v) && UIKit.focused(v) { focus = i.to_i64() }
+    }
+    UIKit.remove(old)
+    draw_sheet(d,u,h)
+    for i in 301..304 {
+        if UIKit.find(d.root,i.to_i64()) is .Some(v) {
+            UIKit.text(v,ns(field(old,i.to_i64())))
+            if focus == i.to_i64() { let _ = UIKit.focus(v) }
+        }
+    }
+    if UIKit.find(old,304) is .Some(before) && UIKit.find(d.root,304) is .Some(after) { UIKit.toggle(after,UIKit.on(before)) }
+    place_sheet(d,u,h)
+}

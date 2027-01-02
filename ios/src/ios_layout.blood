@@ -1,0 +1,194 @@
+namespace lifeline
+
+priv struct TouchState {
+    target:Obj, keyboard:Obj, active:bool = true, suspended:bool = false,
+    fullscreen:bool = false, software:bool = false, scale:f64 = 1.0,
+    pan:Point = Point { x:0.0,y:0.0 }, wheel:f64 = 0.0,
+    signature:str = "", sheet:str = "", value:str = "", top:f64 = 0.0, bottom:f64 = 0.0, left:f64 = 0.0,
+}
+
+priv fn reset_zoom(mut u:TouchState) {
+    u.scale = 1.0
+    u.pan = Point { x:0.0,y:0.0 }
+}
+
+priv fn zoom_rect(area:BoxRect,mut u:TouchState) -> BoxRect {
+    let x = area.w*(u.scale-1.0)*0.5
+    let y = area.h*(u.scale-1.0)*0.5
+    u.pan.x = std.num.clamp(u.pan.x,-x,x)
+    u.pan.y = std.num.clamp(u.pan.y,-y,y)
+    rect(area.x-x+u.pan.x,area.y-y+u.pan.y,area.w*u.scale,area.h*u.scale)
+}
+
+priv fn picture(parent:Obj,t:Tile,b:BoxRect,history:u64,selected:bool,index:u64) -> Obj needs { Mac,UI,UIKit } {
+    let v = panel(parent,b,0x08080a,12.0)
+    if history > 0 && history <= t.history.len() {
+        if still(t.history[t.history.len()-history]) is .Some(img) {
+            UI.gravity(UI.root(v),ns("resizeAspect"))
+            UI.contents(UI.root(v),img)
+            Mac.free(img)
+        }
+    } else {
+        UI.remove(t.player.layer)
+        UI.frame(t.player.layer,fit(UI.bounds(v),t.player.w.to_f64(),t.player.h.to_f64()))
+        UI.opacity(t.player.layer,if t.live { 1.0f32 } else { 0.16f32 })
+        UI.add(UI.root(v),t.player.layer)
+        if !t.live {
+            let status = caption(v,rect(8.0,0.0,b.w-16.0,b.h),t.status,14.0,MUTED,0.1,true,3)
+            UIKit.tag(status,1000+2*index.to_i64())
+        }
+    }
+    outline(v,if selected { RED } else { LINE },if selected { 2.5 } else { 0.7 })
+    v
+}
+
+priv fn position_video(mut d:Desktop,mut u:TouchState) needs { UIKit,UI } {
+    let .Some(v) = UIKit.find(d.root,101) else { return }
+    let player = d.tiles[d.active].player
+    let area = fit(UI.bounds(v),player.w.to_f64(),player.h.to_f64())
+    d.surface = aligned(zoom_rect(area,mut u),d.scale)
+    UI.frame(player.layer,d.surface)
+}
+
+priv fn machine_card(parent:Obj,target:Obj,b:BoxRect,t:Tile,i:u64) needs { Mac,UI,UIKit } {
+    let _ = picture(parent,t,rect(b.x,b.y,b.w,b.h-32.0),0,false,i)
+    let _ = panel(parent,rect(b.x+3.0,b.y+b.h-20.0,7.0,7.0),if t.live { GREEN } else { AMBER },3.5)
+    let detail = if b.w > 300.0 { 125.0 } else { 60.0 }
+    let _ = caption(parent,rect(b.x+18.0,b.y+b.h-32.0,b.w-20.0-detail,32.0),t.machine.name,15.0,WHITE,0.23)
+    let stats = caption(parent,rect(b.x+b.w-detail,b.y+b.h-32.0,detail-2.0,32.0),"",13.0,MUTED)
+    UIKit.align(stats,2)
+    UIKit.tag(stats,1001+2*i.to_i64())
+    let _ = bind_button(parent,target,b,t.machine.name,"select $i")
+}
+
+priv fn touch_overview(d:Desktop,u:TouchState,v:Obj,h:f64) needs { Mac,UI,UIKit } {
+    pictogram(v,rect(16.0,10.0,36.0,36.0),"Mark")
+    let _ = caption(v,rect(61.0,0.0,d.w-164.0,56.0),"Lifeline",24.0,WHITE,0.45)
+    touch(v,u.target,rect(d.w-110.0,4.0,48.0,48.0),"Search","search","magnifyingglass")
+    touch(v,u.target,rect(d.w-58.0,4.0,48.0,48.0),"Add machine","add","plus")
+    let columns = if d.w < 580.0 || d.tiles.len() == 1 { 1u64 } else if d.w > 1050.0 && d.tiles.len() > 4 { 3u64 } else { 2u64 }
+    let step = (d.w-16.0)/columns.to_f64()
+    let row = (step-16.0)*0.5625+48.0
+    let grid = scroll(v,rect(0.0,64.0,d.w,h-64.0),d.w,((d.tiles.len()+columns-1)/columns).to_f64()*row)
+    for i in 0..d.tiles.len() {
+        machine_card(grid,u.target,rect(16.0+(i%columns).to_f64()*step,(i/columns).to_f64()*row,step-16.0,row-16.0),d.tiles[i],i)
+    }
+}
+
+priv fn strip(d:Desktop,u:TouchState,v:Obj,b:BoxRect,side:bool) needs { Mac,UI,UIKit } {
+    let w = if side { b.w } else { (b.h-32.0)*16.0/9.0 }
+    let h = w*0.5625+32.0
+    let n = (d.tiles.len()-1).to_f64()
+    let list = scroll(v,b,if side { w } else { (w+12.0)*n-12.0 },if side { (h+12.0)*n } else { h })
+    let x = 0.0
+    let y = 0.0
+    for i in 0..d.tiles.len() {
+        if d.active == i { continue }
+        machine_card(list,u.target,rect(x,y,w,h),d.tiles[i],i)
+        if side { y += h+12.0 } else { x += w+12.0 }
+    }
+}
+
+priv fn trackpad(parent:Obj,u:TouchState,b:BoxRect,held:bool) needs { Mac,UI,UIKit } {
+    let pad = panel(parent,b,INSET,16.0)
+    outline(pad,LINE,0.7)
+    let w = b.w-50.0
+    let h = b.h-48.0
+    let area = child(pad,UIKit.views(),rect(0.0,0.0,w,h))
+    recognize_touch(area,u.target,UIKit.pans(),"relative",1)
+    recognize_touch(area,u.target,UIKit.pans(),"wheel",2)
+    recognize_touch(area,u.target,UIKit.taps(),"tap")
+    recognize_touch(area,u.target,UIKit.holds(),"secondary")
+    if h >= 90.0 { pictogram(area,rect(w/2.0-16.0,h/2.0-34.0,32.0,32.0),"hand.draw",MUTED) }
+    let hint = if held { "Trackpad   ·   Two fingers to scroll" } else { "Tap to take control" }
+    let _ = caption(area,rect(8.0,if h >= 90.0 { h/2.0+2.0 } else { 0.0 },w-16.0,if h >= 90.0 { 32.0 } else { h }),hint,14.0,MUTED,0.12,true)
+    let rail = panel(pad,rect(w,0.0,50.0,h),PANEL)
+    recognize_touch(rail,u.target,UIKit.pans(),"wheel",1)
+    pictogram(rail,rect(15.0,h/2.0-12.0,20.0,24.0),"arrow.up.and.down",MUTED)
+    for j in 0..2 {
+        let left = j == 0
+        let btn = bind_button(pad,u.target,rect(if left { 0.0 } else { b.w/2.0 },h,b.w/2.0,48.0),if left { "Left click" } else { "Right click" },if left { "left" } else { "right" })
+        UI.bg(btn,tint(PANEL))
+        let _ = caption(btn,UI.bounds(btn),if left { "Left" } else { "Right" },15.0,WHITE,0.2,true)
+    }
+    let _ = panel(pad,rect(0.0,h,b.w,1.0),LINE)
+    let _ = panel(pad,rect(b.w/2.0,h,1.0,48.0),LINE)
+}
+
+priv fn tools_bar(parent:Obj,u:TouchState,b:BoxRect,t:Tile,vertical:bool) needs { Mac,UI,UIKit } {
+    let v = panel(parent,b,PANEL,16.0)
+    let actions = ["keyboard","keys","paste","capture","watch","device"]
+    let icons = ["keyboard","command","doc.on.clipboard","camera","eye","slider.horizontal.3"]
+    let titles = ["Keyboard","Keys","Paste","Capture","Watch","Device"]
+    let dw = if vertical { b.w } else { b.w/6.0 }
+    let dh = if vertical { b.h/6.0 } else { b.h }
+    for j in 0..6 {
+        let ink = if (j == 0 && u.software) || (j == 4 && (!t.watch.is_empty() || t.record)) { GREEN } else { WHITE }
+        let area = if vertical { rect(0.0,j.to_f64()*dh,dw,dh) } else { rect(j.to_f64()*dw,0.0,dw,dh) }
+        let btn = bind_button(v,u.target,area,titles[j],actions[j])
+        pictogram(btn,rect(dw*0.5-12.0,if vertical { dh*0.5-11.0 } else { 9.0 },24.0,22.0),icons[j],ink)
+        if !vertical { let _ = caption(btn,rect(1.0,33.0,dw-2.0,20.0),titles[j],if dw < 70.0 { 11.0 } else { 13.0 },ink,0.15,true) }
+    }
+}
+
+priv fn console_layout(mut d:Desktop,mut u:TouchState,v:Obj,h:f64) needs { Mac,UI,UIKit } {
+    let w = d.w
+    let margin = if w > 600.0 { 18.0 } else { 10.0 }
+    let rail = w > h && h >= 320.0 && h < 510.0 && !u.fullscreen && !u.software
+    let side = h >= 510.0 && w > 740.0 && w > h && d.tiles.len() > 1 && !u.fullscreen && !u.software
+    let side_w = if side { std.num.clamp(w*0.19,170.0,246.0) } else { 0.0 }
+    let x = if side { side_w+margin*2.0 } else { margin }
+    let width = w-x-margin-if rail { 64.0 } else { 0.0 }
+    let t = d.tiles[d.active]
+    let compact = h < 340.0 || u.fullscreen || rail
+    let history = d.history > 0
+    let bar = if w < 600.0 || h < 510.0 { 49.0 } else { 60.0 }
+    touch(v,u.target,rect(margin-6.0,0.0,44.0,bar),"All machines","overview","square.grid.2x2")
+    let end = w-margin
+    touch(v,u.target,rect(end-42.0,0.0,44.0,bar),"More","more","ellipsis.circle")
+    touch(v,u.target,rect(end-88.0,0.0,44.0,bar),"Toggle full screen","full",if u.fullscreen { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" })
+    let cw = if w < 500.0 { 82.0 } else { 112.0 }
+    let title = if history { "Go live" } else if d.held { "Release" } else { "Control" }
+    touch(v,u.target,rect(end-96.0-cw,(bar-44.0)*0.5,cw,44.0),title,"control","",if d.held { RED } else { LINE })
+    let _ = panel(v,rect(margin+44.0,bar/2.0-4.0,8.0,8.0),if t.live { GREEN } else { AMBER },4.0)
+    let _ = caption(v,rect(margin+60.0,0.0,w-2.0*margin-cw-164.0,bar),t.machine.name,if w < 600.0 { 18.0 } else { 22.0 },WHITE,0.4)
+    if side { strip(d,u,v,rect(margin,bar,side_w,h-bar),true) }
+    let tools = if compact { 0.0 } else { 68.0 }
+    let stats = if compact { 0.0 } else { 38.0 }
+    let spare = h-bar-tools-stats
+    let thumb = if !compact && !side && !u.software && d.tiles.len() > 1 && spare > width*0.55+125.0 {
+        let columns = if width >= 580.0 { 3.0 } else { 2.0 }
+        let card = (width-12.0*(columns-1.0))/columns
+        std.f64.min(std.num.clamp((spare-width*0.55)*0.38,102.0,188.0),card*0.5625+38.0)
+    } else { 0.0 }
+    let room = spare-thumb
+    let pad = !compact && !history && !u.software && room-width*0.5625 >= 132.0
+    let height = std.f64.max(10.0,if pad { width*0.5625 } else { room })
+    let screen = picture(v,t,rect(x,bar,width,height),d.history,d.held,d.active)
+    UIKit.tag(screen,101)
+    if !history {
+        recognize_touch(screen,u.target,UIKit.taps(),"click")
+        recognize_touch(screen,u.target,UIKit.pans(),"drag",1)
+        recognize_touch(screen,u.target,UIKit.holds(),"rightclick")
+        recognize_touch(screen,u.target,UIKit.pinches(),"zoom")
+        recognize_touch(screen,u.target,UIKit.pans(),"pan",2)
+        position_video(mut d,mut u)
+    }
+    if rail { tools_bar(v,u,rect(w-margin-52.0,bar,52.0,h-bar),t,true) }
+    if compact { return }
+    let y = bar+height
+    if history {
+        touch(v,u.target,rect(x,y,74.0,40.0),"Older","older","chevron.left")
+        touch(v,u.target,rect(w-margin-74.0,y,74.0,40.0),"Newer","newer","chevron.right")
+        let _ = caption(v,rect(x+74.0,y,width-148.0,stats),"Frame ${d.history} of ${t.history.len()}",14.0,AMBER,0.2,true)
+    } else {
+        let badge = if d.flow { "CONTROL" } else if d.held { "PAUSED" } else { "VIEW ONLY" }
+        let _ = caption(v,rect(x+2.0,y,83.0,stats),badge,12.0,if d.held { RED } else { MUTED },0.48)
+        let status = caption(v,rect(x+86.0,y,width-88.0,stats),"",13.0,MUTED,0.12)
+        UIKit.align(status,2)
+        UIKit.tag(status,102)
+    }
+    if pad { trackpad(v,u,rect(x,y+stats,width,room-height-12.0),d.held) }
+    if thumb > 0.0 { strip(d,u,v,rect(x,h-tools-thumb,width,thumb-6.0),false) }
+    tools_bar(v,u,rect(x,h-60.0,width,58.0),t,false)
+}

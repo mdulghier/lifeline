@@ -66,12 +66,7 @@ priv fn save_list(list: Vec<Machine>) needs { std.sys.Env,std.sys.Fs } fails { E
 }
 
 priv fn remember(mut list: Vec<Machine>, m: Machine, password: str) needs { std.sys.Env,std.sys.Fs,Mac,Vault } fails { Error } {
-    validate(m,password)?
-    let updated = list.filter { item => item.name != m.name }
-    for item in updated {
-        if item.host == m.host { fail Error { message: "This address is already saved" } }
-    }
-    updated.push(m.clone())
+    let updated = updated_profiles(list,m,password)?
     let _ = credential(m.host,password)?
     save_list(updated)?
     list = move updated
@@ -110,4 +105,14 @@ priv fn password(number: str) -> str
     let lines = text.lines()
     if lines.len() != 1 || lines[0].is_empty() { fail Error { message: "expected one password line" } }
     lines[0].clone()
+}
+
+priv fn updated_profiles(list: Vec<Machine>, m: Machine, password: str) -> Vec<Machine> fails { Error } {
+    validate(m,password)?
+    let updated = list.filter { item => item.name != m.name }
+    for item in updated {
+        if item.host == m.host { fail Error { message: "This address is already saved" } }
+    }
+    updated.push(m.clone())
+    updated
 }

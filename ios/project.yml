@@ -1,0 +1,54 @@
+name: Lifeline
+options:
+  deploymentTarget:
+    iOS: '18.0'
+settings:
+  base:
+    ARCHS: arm64
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_DEBUG_DYLIB: NO
+    TARGETED_DEVICE_FAMILY: '1,2'
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+fileGroups: [src, ../src, ../package.blood, ../package.lock, build.sh]
+targets:
+  Lifeline:
+    type: application
+    platform: iOS
+    sources: [Lifeline]
+    preBuildScripts:
+      - name: Compile Blood
+        script: /bin/bash "$SRCROOT/build.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/libLifeline.a
+          - $(DERIVED_FILE_DIR)/exports.txt
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+    info:
+      path: Lifeline/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Lifeline
+                UISceneDelegateClassName: LifelineScene
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dlgh.lifeline.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Lifeline connects directly to the Comet KVM devices you choose.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+schemes:
+  Lifeline:
+    build:
+      targets:
+        Lifeline: all

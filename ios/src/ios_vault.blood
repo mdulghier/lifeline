@@ -1,0 +1,42 @@
+namespace lifeline
+
+// A device-only item per Comet. The JSON profile contains just a name and host.
+priv fn item_query(host:str) -> Obj needs { Mac,UIKit } {
+    let q = Mac.dict(UIKit.dictionaries())
+    UIKit.set(q,constant(c"kSecClassGenericPassword"),constant(c"kSecClass"))
+    UIKit.set(q,ns("dev.dlgh.lifeline.ios"),constant(c"kSecAttrService"))
+    UIKit.set(q,ns(host),constant(c"kSecAttrAccount"))
+    q
+}
+
+priv fn saved_login(host:str) -> str needs { Mac,UIKit } fails { Error } {
+    let q = item_query(host)
+    UIKit.set(q,Mac.boolean(Mac.nums(),true),constant(c"kSecReturnData"))
+    let raw = 0u64
+    let status = UIKit.lookup(q,mut raw)
+    if status != 0 { fail Error { message:"Unlock Keychain or update the login for $host" } }
+    let data = Obj { raw }
+    defer Mac.free(data)
+    std.text.from_utf8(bytes_at(Mac.data_ptr(data),Mac.length(data))) ?? ""
+}
+
+priv fn store_login(host:str,secret:str) needs { Mac,UIKit } fails { Error } {
+    let q = item_query(host)
+    let change = Mac.dict(UIKit.dictionaries())
+    let data = Mac.data(0,secret)
+    defer Mac.free(data)
+    for attrs in [q,change] {
+        UIKit.set(attrs,data,constant(c"kSecValueData"))
+        UIKit.set(attrs,constant(c"kSecAttrAccessibleWhenUnlockedThisDeviceOnly"),constant(c"kSecAttrAccessible"))
+    }
+    let status = UIKit.insert(q,0)
+    if status == -25299 { status = UIKit.change(item_query(host),change) }
+    if status != 0 { fail Error { message:"Could not save login in Keychain ($status)" } }
+}
+
+priv fn forget_login(host:str) needs { Mac,UIKit,std.sys.Env,std.sys.Fs } fails { Error } {
+    let list = profiles()?
+    let status = UIKit.erase(item_query(host))
+    if status != 0 && status != -25300 { fail Error { message:"Could not delete the saved login ($status)" } }
+    save_list(list.filter { item => item.host != host })?
+}

@@ -1,0 +1,159 @@
+namespace lifeline
+
+priv fn touch_control(mut d:Desktop,links:[Link]) needs { std.os.Libc,std.sys.Env,std.sys.Fs,std.sys.Clock } fails { Error } {
+    take_control(mut d)?
+    gate(mut d,links,now())
+    if !d.flow {
+        release_input(mut d,links)
+        fail Error { message:"Live video and USB are required" }
+    }
+}
+
+priv fn click_mouse(d:Desktop,links:[Link],name:str) needs { std.sys.Clock } {
+    transmit(d,links,binary_key(2,name,true))
+    transmit(d,links,binary_key(2,name,false))
+}
+
+priv fn handle_gesture(mut d:Desktop,mut u:TouchState,links:[Link],g:Obj)
+    needs { UIKit,UI,Mac,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
+    if !d.menu.is_empty() || d.wall || d.history > 0 || d.tiles.is_empty() { return }
+    let kind = string_of(UIKit.action(g))
+    let state = UIKit.state(g)
+    let view = UIKit.view(g)
+    if kind == "zoom" || kind == "pan" {
+        if kind == "zoom" {
+            u.scale = std.num.clamp(u.scale*UIKit.factor(g),1.0,5.0)
+            UIKit.set_factor(g,1.0)
+        } else {
+            let p = UIKit.motion(g,view)
+            u.pan.x += p.x
+            u.pan.y += p.y
+            UIKit.reset(g,Point { x:0.0,y:0.0 },view)
+        }
+        UI.begin(UI.transactions())
+        UI.disable(UI.transactions(),true)
+        position_video(mut d,mut u)
+        UI.commit(UI.transactions())
+        return
+    }
+    if !d.held {
+        if kind == "click" || kind == "tap" {
+            touch_control(mut d,links)?
+        }
+        return
+    }
+    if !d.flow { return }
+    if kind == "relative" || kind == "wheel" {
+        let p = UIKit.motion(g,view)
+        UIKit.reset(g,Point { x:0.0,y:0.0 },view)
+        if kind == "relative" {
+            transmit(d,links,[4u8,0u8,delta(p.x*1.6),delta(p.y*1.6)])
+        } else {
+            if state == 1 { u.wheel = 0.0 }
+            u.wheel += p.y
+            if u.wheel >= 10.0 || u.wheel <= -10.0 {
+                transmit(d,links,[5u8,0u8,0u8,if u.wheel > 0.0 { 1u8 } else { 255u8 }])
+                u.wheel = 0.0
+            }
+        }
+        return
+    }
+    if kind == "drag" && state >= 3 {
+        if d.buttons != 0 { transmit(d,links,binary_key(2,"left",false)); d.buttons = 0 }
+        return
+    }
+    if (kind == "rightclick" || kind == "secondary") && state != 1 { return }
+    if kind == "click" || kind == "rightclick" || kind == "drag" {
+        let p = UIKit.position(g,view)
+        if !inside(d.surface,p) && d.buttons == 0 { return }
+        transmit(d,links,absolute(p,d.surface))
+    }
+    if kind == "drag" {
+        if state == 1 { transmit(d,links,binary_key(2,"left",true)); d.buttons = 1 }
+    } else { click_mouse(d,links,if kind == "click" || kind == "tap" { "left" } else { "right" }) }
+}
+
+// UIKit exposes USB HID usage numbers. Comet expects KeyboardEvent.code names.
+priv fn usb_key(n:u64) -> str {
+    if n >= 4 && n <= 29 {
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        return "Key${letters[n-4..n-3]}"
+    }
+    if n >= 30 && n <= 39 { return "Digit${(n-29)%10}" }
+    if n >= 40 && n <= 57 {
+        let names = ["Enter","Escape","Backspace","Tab","Space","Minus","Equal","BracketLeft","BracketRight",
+            "Backslash","IntlBackslash","Semicolon","Quote","Backquote","Comma","Period","Slash","CapsLock"]
+        return names[n-40].clone()
+    }
+    if n >= 58 && n <= 69 { return "F${n-57}" }
+    if n >= 70 && n <= 88 {
+        let names = ["PrintScreen","ScrollLock","Pause","Insert","Home","PageUp","Delete","End","PageDown",
+            "ArrowRight","ArrowLeft","ArrowDown","ArrowUp","NumLock","NumpadDivide","NumpadMultiply","NumpadSubtract","NumpadAdd","NumpadEnter"]
+        return names[n-70].clone()
+    }
+    if n >= 89 && n <= 98 { return "Numpad${(n-88)%10}" }
+    match n {
+        99 => "NumpadDecimal",100 => "IntlBackslash",224 => "ControlLeft",225 => "ShiftLeft",
+        226 => "AltLeft",228 => "ControlRight",229 => "ShiftRight",230 => "AltRight",_ => "",
+    }
+}
+
+priv fn software_key(text:str) -> (str,bool) {
+    if text.is_empty() { return ("Backspace",false) }
+    if text == "\n" { return ("Enter",false) }
+    if text == " " { return ("Space",false) }
+    if text.len() != 1 { return ("",false) }
+    let plain = "abcdefghijklmnopqrstuvwxyz1234567890"
+    let shift = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()"
+    for j in 0..plain.len() {
+        if text.byte(0) == plain.byte(j) || text.byte(0) == shift.byte(j) { return (usb_key(j+4),text.byte(0) == shift.byte(j)) }
+    }
+    let lower = "-=[]\\;'`,./"
+    let upper = "_+{}|:\"~<>?"
+    let codes = [45u64,46,47,48,49,51,52,53,54,55,56]
+    for j in 0..lower.len() {
+        if text.byte(0) == lower.byte(j) || text.byte(0) == upper.byte(j) { return (usb_key(codes[j]),text.byte(0) == upper.byte(j)) }
+    }
+    ("",false)
+}
+
+priv fn type_key(mut d:Desktop,links:[Link],field_view:Obj,enter:bool) needs { Mac,UIKit,std.sys.Clock } {
+    let value = if UIKit.read(field_view) is .Some(s) { string_of(s) } else { "" }
+    UIKit.text(field_view,ns(" "))
+    let raw = if enter { "\n" } else if value.starts_with(" ") { value[1..value.len()].clone() } else { value.clone() }
+    let (key,shift) = software_key(raw)
+    if key.is_empty() { notify(mut d,"Use Paste to review text before sending"); return }
+    if shift { transmit(d,links,binary_key(1,"ShiftLeft",true)) }
+    transmit(d,links,binary_key(1,key,true))
+    transmit(d,links,binary_key(1,key,false))
+    if shift { transmit(d,links,binary_key(1,"ShiftLeft",false)) }
+    if enter { let _ = UIKit.focus(field_view) }
+}
+
+priv fn hardware_keys(mut m:Mobile,presses:Obj,down:bool)
+    needs { Mac,UI,UIKit,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
+    let keys = UIKit.all(presses)
+    for i in 0..Mac.count(keys) {
+        let .Some(key) = UIKit.key(Mac.at(keys,i)) else { continue }
+        let n = UIKit.code(key)
+        if n == 231 && down {
+            release_input(mut m.d,m.links.view_linear())
+            continue
+        }
+        if !m.d.menu.is_empty() {
+            if n == 41 && down { touch_command(mut m,"cancel")? }
+            continue
+        }
+        if down && (UIKit.flags(key)&1048576) != 0 {
+            if n == 39 { touch_command(mut m,"overview")? }
+            if n == 14 { touch_command(mut m,"search")? }
+            if n == 17 { touch_command(mut m,"add")? }
+            if n >= 30 && n <= 38 && n-30 < m.d.tiles.len() { touch_command(mut m,"select ${n-30}")? }
+            continue
+        }
+        let code = usb_key(n)
+        if !code.is_empty() && m.d.held && !m.u.software {
+            transmit(m.d,m.links.view_linear(),binary_key(1,code,down))
+        }
+    }
+}

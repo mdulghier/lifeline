@@ -7,13 +7,17 @@ priv struct Output {
     host: str, generation: u64, action: str, arg: str, result: Result<Reply,Error>
 }
 priv linear struct Tasks {
-    lookups: Vec<Lookup>,
+    retiring: Vec<Link>,
     waiting: Vec<std.sys.Thread<Output>>
 }
 
-priv fn finish_tasks(move tasks: Tasks) needs { std.sys.Process } {
-    let Tasks { waiting,lookups } = move tasks
-    lookups.drain_with { move job => cancel_lookup(move job) }
+priv fn new_tasks() -> Tasks {
+    Tasks { retiring: Vec.new_linear<Link>(),waiting: Vec.new_linear<std.sys.Thread<Output>>() }
+}
+
+priv fn finish_tasks(move tasks: Tasks) {
+    let Tasks { waiting,retiring } = move tasks
+    close_all(move retiring)
     waiting.drain_with { move t => let _ = std.sys.Thread.join(move t) }
 }
 
@@ -65,7 +69,7 @@ priv fn submit(mut d: Desktop, mut tasks: Tasks,index: u64,action: str,arg: str 
     }
 }
 
-priv fn complete(mut d: Desktop,move output: Output) needs { Mac,UI,std.sys.Clock } {
+priv fn complete(mut d: Desktop,move output: Output,mut deliveries: Vec<Delivery>) needs { Mac,UI,std.sys.Clock } {
     let i = 0u64
     while i < d.tiles.len() && d.tiles[i].machine.host != output.host { i += 1 }
     if i >= d.tiles.len() || d.tiles[i].generation != output.generation { return }
@@ -94,6 +98,29 @@ priv fn complete(mut d: Desktop,move output: Output) needs { Mac,UI,std.sys.Cloc
             }
             d.dirty = true
         },
+        "copyimage" | "see" | "ask" => {
+            if action == "see" && reply.text.is_empty() { notify(mut d,"No readable text"); return }
+            deliveries.push(Delivery { name,action,reply:move reply })
+        },
+        "check" => {
+            if d.tiles[i].watch != output.arg { return }
+            if reply.text == "match" && d.tiles[i].matched {
+                d.tiles[i].watch = ""
+                d.tiles[i].matched = false
+                notify(mut d,"$name  ·  Matched “${output.arg}” on two frames")
+                d.until = now()+30000
+                deliveries.push(Delivery { name,action,reply:move reply })
+            } else { d.tiles[i].matched = reply.text == "match" }
+        },
+        _ => notify(mut d,"$name  ·  ${reply.text}"),
+    }
+}
+
+priv struct Delivery { name: str, action: str, reply: Reply }
+
+priv fn desktop_delivery(mut d: Desktop,move item: Delivery) needs { Mac,UI,std.sys.Clock } {
+    let Delivery { name,action,reply } = move item
+    match action {
         "copyimage" => {
             let board = UI.pasteboard(UI.boards())
             let _ = UI.wipe(board)
@@ -103,34 +130,32 @@ priv fn complete(mut d: Desktop,move output: Output) needs { Mac,UI,std.sys.Cloc
             notify(mut d,"$name  ·  Image copied")
         },
         "see" => {
-            if reply.text.is_empty() { notify(mut d,"No readable text"); return }
             let board = UI.pasteboard(UI.boards())
             let _ = UI.wipe(board)
             let _ = UI.set_text(board,ns(reply.text),ns("public.utf8-plain-text"))
             notify(mut d,"$name  ·  Screen text copied")
         },
-        "check" => {
-            if d.tiles[i].watch != output.arg { return }
-            if reply.text == "match" && d.tiles[i].matched {
-                d.tiles[i].watch = ""
-                d.tiles[i].matched = false
-                notify(mut d,"$name  ·  Matched “${output.arg}” on two frames")
-                d.until = now()+30000
-                let _ = UI.attention(d.app,10)
-            } else { d.tiles[i].matched = reply.text == "match" }
-        },
+        "check" => { let _ = UI.attention(d.app,10) },
         _ => notify(mut d,"$name  ·  ${reply.text}"),
     }
 }
 
-priv fn poll_tasks(mut d: Desktop,mut tasks: Tasks) needs { Mac,UI,std.sys.Clock } {
-    if tasks.waiting.is_empty_linear() { return }
+priv fn poll_tasks(mut d: Desktop,mut tasks: Tasks) -> Vec<Delivery> needs { Mac,UI,std.sys.Clock } {
+    // Never block a UI thread on logout or a pending network timeout.
+    while !tasks.retiring.is_empty_linear() {
+        let link = tasks.retiring.pop_linear() ?? break
+        if !link.thread.is_finished() { tasks.retiring.push_linear(move link); break }
+        disconnect(move link)
+    }
+    let deliveries: Vec<Delivery> = []
+    if tasks.waiting.is_empty_linear() { return deliveries }
     let left = Vec.new_linear<std.sys.Thread<Output>>()
     while !tasks.waiting.is_empty_linear() {
         let t = tasks.waiting.pop_linear() ?? break
-        if t.is_finished() { complete(mut d,std.sys.Thread.join(move t)) }
+        if t.is_finished() { complete(mut d,std.sys.Thread.join(move t),mut deliveries) }
         else { left.push_linear(move t) }
     }
     let old = std.mem.replace(mut tasks.waiting,move left)
     old.drain_with { move t => let _ = std.sys.Thread.join(move t) }
+    deliveries
 }

@@ -8,7 +8,7 @@ priv enum Event {
     Usb(bool)
     Latency(u64)
 }
-priv enum Wire { Stop, Input(Vec<u8>,u64,u64), Release }
+priv enum Wire { Stop, Suspend, Resume, Input(Vec<u8>,u64,u64), Release }
 priv linear struct Feed {
     host: str, secret: str, commands: std.sync.Channel<Wire>, output: std.sync.Sink<Event>
 }
@@ -56,7 +56,10 @@ priv fn stream_worker(move f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Ra
         defer Mac.drain(pool)
         let started = now()
         let result = try stream(f)
-        if result is .Ok(_) { return }
+        if result is .Ok(suspended) {
+            if !suspended || !await_resume(f.commands) { return }
+            continue
+        }
         if result is .Err(err) {
             if f.output.send(.Offline(err.message.clone())) is .Err(_) { return }
             if f.secret.is_empty() || err.message.contains("Login") || err.message.contains("auth/login") || err.message.contains("two-step") { return }
@@ -64,7 +67,10 @@ priv fn stream_worker(move f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Ra
         if now()-started > 10000 { delay = 500 }
         let until = now()+delay
         while now() < until {
-            if f.commands.recv_timeout(100000000) is .Ok(.Stop) { return }
+            if f.commands.recv_timeout(100000000) is .Ok(cmd) {
+                if cmd is .Stop { return }
+                if cmd is .Suspend && !await_resume(f.commands) { return }
+            }
         }
         delay = std.num.min(8000u64,delay*2)
     }
@@ -88,8 +94,17 @@ priv fn report_state(out: std.sync.Sink<Event>, raw: [u8]) {
     }
 }
 
-priv fn stream(f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Random } fails { Error } {
-    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return } }
+priv fn await_resume(commands: std.sync.Channel<Wire>) -> bool {
+    loop {
+        let .Ok(cmd) = try commands.recv() else { return false }
+        if cmd is .Stop { return false }
+        if cmd is .Resume { return true }
+    }
+}
+
+// A suspended stream keeps its login in the worker, with no open sockets.
+priv fn stream(f: Feed) -> bool needs { Mac,Network,std.sys.Clock,std.sys.Random } fails { Error } {
+    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return false }; if cmd is .Suspend { return true } }
     let s = login(f.host,f.secret)?
     defer s.logout()
     let control = s.socket("ws?stream=1")?
@@ -97,9 +112,9 @@ priv fn stream(f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Random } fails
     let media = s.socket("media/ws")?
     defer media.close()
     let status = s.status(false)?
-    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return } }
+    while f.commands.try_recv() is .Ok(cmd) { if cmd is .Stop { return false }; if cmd is .Suspend { return true } }
     let connection = std.sys.Clock.now()
-    if f.output.send(.Online(s.clone(),status,connection)) is .Err(_) { return }
+    if f.output.send(.Online(s.clone(),status,connection)) is .Err(_) { return false }
     let ping: u64 = 0
     let alive = now()
     let sync = false
@@ -110,7 +125,9 @@ priv fn stream(f: Feed) needs { Mac,Network,std.sys.Clock,std.sys.Random } fails
         let busy = false
         while f.commands.try_recv() is .Ok(command) {
             match command {
-                .Stop => return,
+                .Stop => return false,
+                .Suspend => return true,
+                .Resume => {},
                 .Release => { release_remote(control,mut down) },
                 .Input(bytes,when,source) => {
                     if source != connection { continue }

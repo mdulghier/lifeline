@@ -25,3 +25,4 @@ check:
 	blood check
 	blood test
 	blood lint --dead
+	/bin/bash ios/build.sh check

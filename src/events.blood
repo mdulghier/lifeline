@@ -1,6 +1,6 @@
 namespace lifeline
 
-priv fn invoke(mut d: Desktop,links: [Link],mut tasks: Tasks,cmd: str,index: u64 = 0)
+priv fn invoke(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,cmd: str,index: u64 = 0)
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
     action(mut d,links,mut tasks,cmd,index) catch { Error { message } => notify(mut d,message) }
 }
@@ -17,7 +17,7 @@ priv fn refocus(mut d: Desktop) -> bool needs { UI } {
 // click and the activation reaches the queue first.
 priv fn wakes(d: Desktop,front: bool,stamp: f64) -> bool { !front || stamp <= d.woke }
 
-priv fn handle(mut d: Desktop,links: [Link],mut tasks: Tasks,e: Obj) -> bool
+priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> bool
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
     let kind = UI.kind(e)
     let i = d.active

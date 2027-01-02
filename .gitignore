@@ -2,5 +2,8 @@
 .work/
 target/
 Lifeline.app/
-lifeline
+/lifeline
 .DS_Store
+xcuserdata/
+DerivedData/
+*.xcuserstate

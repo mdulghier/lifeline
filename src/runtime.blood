@@ -87,16 +87,9 @@ priv fn take_control(mut d: Desktop) needs { std.os.Libc,std.sys.Env,std.sys.Fs 
     d.dirty = true
 }
 
-priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
-    needs { Mac,Network,Video,UI,Vision,std.os.Libc,std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Threads } {
-    let time = now()
-    let front = refocus(mut d)
-    if !d.tiles.is_empty() && d.history == 0 && d.right_at > 0 && time >= d.right_at+240 && !d.wall && d.menu.is_empty() {
-        d.wall = true
-        d.peek = true
-        d.dirty = true
-    }
-    poll_tasks(mut d,mut tasks)
+priv fn poll_sessions(mut d: Desktop,links: [Link],mut tasks: Tasks,time: u64,thumbnails: bool) -> Vec<Delivery>
+    needs { Mac,Network,Video,UI,Vision,std.os.Libc,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Threads } {
+    let deliveries = poll_tasks(mut d,mut tasks)
     for i in 0..links.len {
         for _ in 0..36 {
             let .Ok(event) = links[i].events.try_recv() else { break }
@@ -124,12 +117,31 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
             let rule = d.tiles[i].watch.clone()
             submit(mut d,mut tasks,i,"check",rule)
         }
-        if !d.tiles[i].sampling && (d.history == 0 || i != d.active) && (d.tiles[i].record || (i == d.active && !d.wall)) && time >= d.tiles[i].next_frame && tasks.waiting.len_linear() < links.len+2 {
+        if !d.tiles[i].sampling && (d.history == 0 || i != d.active) && (d.tiles[i].record || (thumbnails && i == d.active && !d.wall)) && time >= d.tiles[i].next_frame && tasks.waiting.len_linear() < links.len+2 {
             let recording = d.tiles[i].record
             d.tiles[i].next_frame = time+if recording { 1000u64 } else { 3500u64 }
             submit(mut d,mut tasks,i,if recording { "history" } else { "thumb" })
         }
     }
+    gate(mut d,links,time)
+    if !d.message.is_empty() && time >= d.until { d.message = ""; d.dirty = true }
+    deliveries
+}
+
+// Only the Mac picker launches 1Password CLI subprocesses.
+priv linear struct DesktopTasks { sessions: Tasks, lookups: Vec<Lookup> }
+
+priv fn tick(mut d: Desktop,links: [Link],mut tasks: DesktopTasks)
+    needs { Mac,Network,Video,UI,Vision,std.os.Libc,std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Threads } {
+    let time = now()
+    let front = refocus(mut d)
+    if !d.tiles.is_empty() && d.history == 0 && d.right_at > 0 && time >= d.right_at+240 && !d.wall && d.menu.is_empty() {
+        d.wall = true
+        d.peek = true
+        d.dirty = true
+    }
+    let deliveries = poll_sessions(mut d,links,mut tasks.sessions,time,true)
+    while !deliveries.is_empty() { desktop_delivery(mut d,deliveries.pop() ?? break) }
     if d.picker.is_some() {
         poll_picker(mut d,mut tasks) catch { Error { message } => {
             close_picker(mut d,mut tasks)
@@ -140,8 +152,6 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
         d.right_at = 0
         if d.peek { d.peek = false; d.wall = false; d.dirty = true }
     }
-    gate(mut d,links,time)
-    if !d.message.is_empty() && time >= d.until { d.message = ""; d.dirty = true }
     let b = UI.bounds(UI.content(d.window))
     let scale = UI.scale(d.window)
     if b.w != d.w || b.h != d.h || scale != d.scale {
@@ -167,7 +177,7 @@ priv fn clear_tiles(mut d: Desktop) needs { Mac, Video } {
 }
 
 // Move only the tail of the linear channel list. Other streams and their tasks stay alive.
-priv fn edit_connections(mut d: Desktop,mut links: Vec<Link>)
+priv fn edit_connections(mut d: Desktop,mut links: Vec<Link>,mut tasks: Tasks)
     needs { Mac,Network,Video,std.sys.Threads,std.sys.Clock,std.sys.Random } fails { Error } {
     let tail = Vec.new_linear<Link>()
     defer {
@@ -181,7 +191,10 @@ priv fn edit_connections(mut d: Desktop,mut links: Vec<Link>)
     d.reconnect = false
     if replaced {
         while links.len_linear() > i+1 { tail.push_linear(links.pop_linear() ?? break) }
-        disconnect(links.pop_linear() ?? fail Error { message: "Missing session" })
+        let old = links.pop_linear() ?? fail Error { message: "Missing session" }
+        std.sync.Channel.close(old.events)
+        let _ = old.command.try_send(.Stop)
+        tasks.retiring.push_linear(move old)
         if (try d.tiles.remove(i)) is .Ok(tile) {
             if tile.thumb is .Some(img) { Mac.free(img) }
             tile.player.close()
@@ -208,13 +221,17 @@ priv fn desktop(list: Vec<Machine>, secrets: Vec<str>, test_ms: u64)
     let links = Vec.new_linear<Link>()
     defer close_all(move links)
     defer clear_tiles(mut d)
-    let tasks = Tasks { lookups: Vec.new_linear<Lookup>(),waiting: Vec.new_linear<std.sys.Thread<Output>>() }
-    defer finish_tasks(move tasks)
+    let tasks = DesktopTasks { sessions:new_tasks(),lookups:Vec.new_linear<Lookup>() }
+    defer {
+        let DesktopTasks { sessions,lookups } = move tasks
+        lookups.drain_with { move job => cancel_lookup(move job) }
+        finish_tasks(move sessions)
+    }
     for i in 0..list.len() {
         let m = list[i]
         let secret = if i < secrets.len() { secrets[i].clone() } else { credential(m.host) ?? "" }
         d.pending = .Some(Opening { machine: m.clone(),secret,temporary:i < secrets.len() })
-        edit_connections(mut d,mut links)?
+        edit_connections(mut d,mut links,mut tasks.sessions)?
     }
     d.active = 0
     paint(mut d)
@@ -231,7 +248,7 @@ priv fn desktop(list: Vec<Machine>, secrets: Vec<str>, test_ms: u64)
             if test_ms > 0 || !handle(mut d,links.view_linear(),mut tasks,e) { UI.send(d.app,e) }
         }
         if d.remove || d.pending.is_some() {
-            edit_connections(mut d,mut links) catch { Error { message } => notify(mut d,message) }
+            edit_connections(mut d,mut links,mut tasks.sessions) catch { Error { message } => notify(mut d,message) }
         }
         if test_ms > 0 {
             if now()-start >= test_ms { break }
@@ -266,7 +283,7 @@ priv fn desktop(list: Vec<Machine>, secrets: Vec<str>, test_ms: u64)
         if d.tiles.len() == 2 {
             d.active = 0
             d.remove = true
-            edit_connections(mut d,mut links)?
+            edit_connections(mut d,mut links,mut tasks.sessions)?
             if d.tiles.len() != 1 || links.len_linear() != 1 || !d.tiles[0].live { fail Error { message:"Unexpected disconnect" } }
         }
     }
