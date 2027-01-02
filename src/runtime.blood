@@ -140,7 +140,7 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: DesktopTasks)
         d.peek = true
         d.dirty = true
     }
-    let deliveries = poll_sessions(mut d,links,mut tasks.sessions,time,true)
+    let deliveries = poll_sessions(mut d,links,mut tasks.sessions,time,d.sidebar)
     while !deliveries.is_empty() { desktop_delivery(mut d,deliveries.pop() ?? break) }
     if d.picker.is_some() {
         poll_picker(mut d,mut tasks) catch { Error { message } => {
@@ -255,17 +255,21 @@ priv fn desktop(list: Vec<Machine>, secrets: Vec<str>, test_ms: u64)
             if !switched && now()-start >= test_ms/2 && d.tiles.len() >= 2 {
                 switched = true
                 // Exercise the same native event handler used by the app, entirely in view mode.
-                let codes = [40u16,53,19,29]
+                let codes = [40u16,53,11,11,19,29]
+                let toggled = false
                 for code in codes {
                     let event = UI.keyboard(UI.events(),10,Point { x:0.0,y:0.0 },if code == 53 { 0u64 } else { 1048576u64 },
                         0.0,UI.number(d.window),0,ns(""),ns(""),false,code)
                     if !handle(mut d,links.view_linear(),mut tasks,event) || d.held { fail Error { message:"Window shortcut failed" } }
                     paint(mut d)
-                    if (code == 40 && d.menu != "palette") || (code == 53 && !d.menu.is_empty()) || (code == 19 && d.active != 1) || (code == 29 && !d.wall) {
+                    if code == 11 {
+                        toggled = !toggled
+                        if d.sidebar == toggled { fail Error { message:"Unexpected sidebar state" } }
+                    } else if (code == 40 && d.menu != "palette") || (code == 53 && !d.menu.is_empty()) || (code == 19 && d.active != 1) || (code == 29 && !d.wall) {
                         fail Error { message:"Unexpected window state" }
                     }
                 }
-                std.sys.Stdio.eprintln("Local shortcuts passed: palette, escape, second session, overview")
+                std.sys.Stdio.eprintln("Local shortcuts passed: palette, escape, sidebar, second session, overview")
             }
         }
         tick(mut d,links.view_linear(),mut tasks)

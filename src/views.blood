@@ -51,7 +51,14 @@ priv fn title_bar(v: Surface,mut d: Desktop) needs { Mac,UI } {
     let _ = box(v,rect(0.0,53.0,w,1.0),LINE)
     let _ = box(v,rect(90.0,16.0,1.0,21.0),LINE)
     mark(v,rect(99.0,8.0,37.0,37.0))
-    label(v,rect(135.0,0.0,92.0,53.0),"Lifeline",17.0,WHITE,0.42)
+    label(v,rect(135.0,0.0,72.0,53.0),"Lifeline",17.0,WHITE,0.42)
+    if !d.tiles.is_empty() && !d.wall {
+        let _ = box(v,rect(210.0,19.0,1.0,16.0),LINE)
+        let toggle = rect(220.0,13.0,36.0,28.0)
+        if d.hover == "sidebar" { let _ = box(v,toggle,0x2a282c,5.0) }
+        symbol(v,toggle,"sidebar",if d.sidebar || d.hover == "sidebar" { WHITE } else { MUTED })
+        hit(mut d,toggle,"sidebar")
+    }
     let bar = rect(w/2.0-150.0,11.0,300.0,32.0)
     stroke(box(v,bar,0x222125,8.0),LINE,1.0)
     symbol(v,rect(bar.x+11.0,19.5,15.0,15.0),"search",MUTED)
@@ -106,37 +113,43 @@ priv fn overview(v: Surface,mut d: Desktop) needs { Mac,UI } {
     if count > 9 { button(v,mut d,rect(d.w/2.0-65.0,d.h-28.0,130.0,26.0),"Next group  ›","page") }
 }
 
+priv fn sidebar_width(w: f64, open: bool) -> f64 {
+    if open { std.num.clamp(w*0.181,166.0,252.0) } else { 0.0 }
+}
+
 priv fn focused(v: Surface,mut d: Desktop) needs { Mac,UI } {
     let w = d.w
     let h = d.h
-    let side = std.num.clamp(w*0.181,166.0,252.0)
-    let _ = box(v,rect(0.0,54.0,side,h-54.0),0x1a191c)
-    let _ = box(v,rect(side,54.0,1.0,h-54.0),LINE)
-    label(v,rect(17.0,54.0,96.0,47.0),"Sessions",13.0,MUTED,0.22)
-    button(v,mut d,rect(side-50.0,61.0,38.0,30.0),"•••","machines")
-    let slots = std.num.max(2u64,((h-110.0)/((side-32.0)*0.48+40.0)).to_u64())
-    let start = (d.active/slots)*slots
-    let ch = std.f64.min((h-110.0)/slots.to_f64(),(side-32.0)*0.5625+44.0)
-    for i in start..std.num.min(start+slots,d.tiles.len()) {
-        let t = d.tiles[i]
-        let y = 101.0+ch*(i-start).to_f64()
-        let b = rect(16.0,y,side-32.0,ch-40.0)
-        if i == d.active {
-            let frame = box(v,b,0x100f12,7.0)
-            UI.clip(frame,true)
-            if t.thumb is .Some(img) {
-                UI.contents(frame,img)
-                UI.gravity(frame,ns("resizeAspect"))
-            } else { label(v,b,if t.live { "${t.player.w} × ${t.player.h}" } else { t.status.clone() },12.0,MUTED,0.0,"center") }
-            stroke(frame,if d.held { RED } else { 0x777079u64 },1.5)
-        } else { let _ = video(v,t,b,false) }
-        let hint = if !t.watch.is_empty() { "Watch" } else if i < 9 { "⌘${i+1}" } else { "" }
-        badge(v,t,rect(16.0,y+b.h,b.w,29.0),d.held && i == d.active,hint)
-        hit(mut d,rect(16.0,y,b.w,b.h+29.0),"select",i)
+    let side = sidebar_width(w,d.sidebar)
+    if d.sidebar {
+        let _ = box(v,rect(0.0,54.0,side,h-54.0),0x1a191c)
+        let _ = box(v,rect(side,54.0,1.0,h-54.0),LINE)
+        label(v,rect(17.0,54.0,96.0,47.0),"Sessions",13.0,MUTED,0.22)
+        button(v,mut d,rect(side-50.0,61.0,38.0,30.0),"•••","machines")
+        let slots = std.num.max(2u64,((h-110.0)/((side-32.0)*0.48+40.0)).to_u64())
+        let start = (d.active/slots)*slots
+        let ch = std.f64.min((h-110.0)/slots.to_f64(),(side-32.0)*0.5625+44.0)
+        for i in start..std.num.min(start+slots,d.tiles.len()) {
+            let t = d.tiles[i]
+            let y = 101.0+ch*(i-start).to_f64()
+            let b = rect(16.0,y,side-32.0,ch-40.0)
+            if i == d.active {
+                let frame = box(v,b,0x100f12,7.0)
+                UI.clip(frame,true)
+                if t.thumb is .Some(img) {
+                    UI.contents(frame,img)
+                    UI.gravity(frame,ns("resizeAspect"))
+                } else { label(v,b,if t.live { "${t.player.w} × ${t.player.h}" } else { t.status.clone() },12.0,MUTED,0.0,"center") }
+                stroke(frame,if d.held { RED } else { 0x777079u64 },1.5)
+            } else { let _ = video(v,t,b,false) }
+            let hint = if !t.watch.is_empty() { "Watch" } else if i < 9 { "⌘${i+1}" } else { "" }
+            badge(v,t,rect(16.0,y+b.h,b.w,29.0),d.held && i == d.active,hint)
+            hit(mut d,rect(16.0,y,b.w,b.h+29.0),"select",i)
+        }
     }
     let x = side+18.0
     let title = d.tiles[d.active].machine.name.clone()
-    let wide = w >= 1040.0
+    let wide = w-side >= 850.0
     let left = w-if wide { 578.0 } else { 460.0 }
     label(v,rect(x,54.0,left-x-42.0,49.0),title,17.0,WHITE,0.34)
     let key = rect(left-36.0,63.0,36.0,31.0)

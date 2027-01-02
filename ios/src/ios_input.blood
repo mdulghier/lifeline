@@ -145,9 +145,14 @@ priv fn hardware_keys(mut m:Mobile,presses:Obj,down:bool)
             continue
         }
         if down && (UIKit.flags(key)&1048576) != 0 {
+            let flags = UIKit.flags(key)
+            let ctrl = (flags&262144) != 0
+            let shift = (flags&131072) != 0
+            let opt = (flags&524288) != 0
             if n == 39 { touch_command(mut m,"overview")? }
             if n == 14 { touch_command(mut m,"search")? }
             if n == 17 { touch_command(mut m,"add")? }
+            if (n == 5 && !ctrl && !opt && !shift) || (n == 22 && opt && !ctrl && !shift) { touch_command(mut m,"sidebar")? }
             if n >= 30 && n <= 38 && n-30 < m.d.tiles.len() { touch_command(mut m,"select ${n-30}")? }
             continue
         }

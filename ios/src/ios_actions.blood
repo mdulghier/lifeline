@@ -53,6 +53,13 @@ priv fn touch_command(mut m:Mobile,action:str)
     m.d.dirty = true
     m.d.message = ""
     if cmd == "full" { m.u.fullscreen = !m.u.fullscreen; reset_zoom(mut m.u); return }
+    if cmd == "sidebar" {
+        if m.d.tiles.is_empty() { return }
+        if m.u.fullscreen { m.u.fullscreen = false; m.d.sidebar = true }
+        else { toggle_sidebar(mut m.d) }
+        reset_zoom(mut m.u)
+        return
+    }
     if cmd == "keyboard" && !m.u.software {
         touch_control(mut m.d,m.links.view_linear())?
         m.u.software = UIKit.focus(m.u.keyboard)

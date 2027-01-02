@@ -26,7 +26,7 @@ priv fn render_touch(mut d:Desktop,mut u:TouchState,links:[Link]) needs { Mac,UI
     UI.begin(UI.transactions())
     UI.disable(UI.transactions(),true)
     defer UI.commit(UI.transactions())
-    let key = "${d.active}/${d.wall}/${d.held}/${d.flow}/${d.history}/${u.fullscreen}/${u.software}"
+    let key = "${d.active}/${d.wall}/${d.held}/${d.flow}/${d.history}/${d.sidebar}/${u.fullscreen}/${u.software}"
     for t in d.tiles {
         key.push("|${t.machine.host}/${t.live}/${t.player.w}/${t.player.h}/${t.record}/${t.watch}")
     }

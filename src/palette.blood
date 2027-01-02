@@ -26,6 +26,7 @@ priv fn choices(d: Desktop) -> Vec<Choice> {
     if all { list.push(choice("Interpret a firmware request…","interpret","Local preview")) }
     if !d.tiles.is_empty() && all {
         list.push(choice("Show all machines","wall","⌘0"))
+        list.push(choice(if d.sidebar && !d.wall { "Hide sidebar" } else { "Show sidebar" },"sidebar","⌘B"))
         list.push(choice("Take control","screen","Return"))
         list.push(choice("Type clipboard","paste","⌃⌘V"))
         list.push(choice("Save screenshot","capture","⌃⌘S"))

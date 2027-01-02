@@ -230,3 +230,26 @@ test "taking control is refused with a reason, never silently" {
         assert (try take_control(mut d)).is_err() && !d.held
     }
 }
+
+test "sidebar collapses cleanly, preserves control and reopens from overview" {
+    let null = Obj { raw:0 }
+    let d = Desktop { app:null,window:null,root:null,held:true,history:2,hover:"sidebar",menu:"palette" }
+    assert sidebar_width(860.0,true) == 166.0 && sidebar_width(1600.0,true) == 252.0 && sidebar_width(1220.0,false) == 0.0
+    assert (choices(d).filter { c => c.action == "sidebar" }).is_empty()
+    d.tiles.push(Tile { machine:Machine { name:"atlas",host:"atlas.example" },player:Player { layer:null } })
+    assert d.sidebar && hover_hint(d) == "Hide sidebar  ⌘B"
+    assert !(choices(d).filter { c => c.action == "sidebar" && c.title == "Hide sidebar" && c.detail == "⌘B" }).is_empty()
+    toggle_sidebar(mut d)
+    assert !d.sidebar && d.held && d.history == 2 && hover_hint(d) == "Show sidebar  ⌘B"
+    assert !(choices(d).filter { c => c.action == "sidebar" && c.title == "Show sidebar" }).is_empty()
+    d.wall = true
+    d.peek = true
+    d.zoom = true
+    toggle_sidebar(mut d)
+    assert !d.wall && !d.peek && !d.zoom && d.history == 0 && d.sidebar
+    assert is_sidebar_shortcut(11,false,false,false)
+    assert is_sidebar_shortcut(1,false,true,false)
+    assert !is_sidebar_shortcut(1,true,false,false)
+    assert !is_sidebar_shortcut(1,false,false,false)
+    assert !is_sidebar_shortcut(11,false,false,true)
+}

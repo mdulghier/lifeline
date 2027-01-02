@@ -1,5 +1,23 @@
 namespace lifeline
 
+priv fn is_sidebar_shortcut(code: u16,ctrl: bool,opt: bool,shift: bool) -> bool {
+    (code == 11 && !ctrl && !opt && !shift) || (code == 1 && opt && !ctrl && !shift)
+}
+
+priv fn hover_hint(d: Desktop) -> str {
+    match d.hover {
+        "sidebar" => if d.sidebar { "Hide sidebar  ⌘B" } else { "Show sidebar  ⌘B" },
+        "optype" => "Type password from 1Password  ⌃⌘P",
+        "focus" => "Focus", "wall" => "Overview  ⌘0", "add" => "Add a machine  ⌘N",
+        "full" => "Full screen  ⌃⌘F", "machines" => "Manage machines", _ => "",
+    }
+}
+
+priv fn sync_tooltip(d: Desktop) needs { Mac,UI } {
+    let hint = hover_hint(d)
+    UI.tooltip(UI.content(d.window),if hint.is_empty() { .None } else { .Some(ns(hint)) })
+}
+
 priv fn invoke(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,cmd: str,index: u64 = 0)
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
     action(mut d,links,mut tasks,cmd,index) catch { Error { message } => notify(mut d,message) }
@@ -29,6 +47,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
         let cmd = (flags & 1048576) != 0
         let ctrl = (flags & 262144) != 0
         let shift = (flags & 131072) != 0
+        let opt = (flags & 524288) != 0
         if kind == 12 && code == 54 {
             if (flags & 16) != 0 {
                 release_input(mut d,links)
@@ -46,6 +65,11 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
             if code == 13 { d.quit = true; return true }
             if code == 40 { invoke(mut d,links,mut tasks,"palette"); return true }
             if code == 45 { invoke(mut d,links,mut tasks,if shift { "once" } else { "add" }); return true }
+            if is_sidebar_shortcut(code,ctrl,opt,shift) {
+                invoke(mut d,links,mut tasks,"sidebar")
+                sync_tooltip(d)
+                return true
+            }
             if key.starts_with("Digit") {
                 let number = std.num.parse_u64(key[5..key.len()]) ?? 0
                 d.right_at = 0
@@ -116,12 +140,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
         if hovered != d.hover {
             d.hover = hovered
             d.dirty = true
-            let hint = match d.hover {
-                "optype" => "Type password from 1Password  ⌃⌘P",
-                "focus" => "Focus", "wall" => "Overview  ⌘0", "add" => "Add a machine  ⌘N",
-                "full" => "Full screen  ⌃⌘F", "machines" => "Manage machines", _ => "",
-            }
-            UI.tooltip(UI.content(d.window),if hint.is_empty() { .None } else { .Some(ns(hint)) })
+            sync_tooltip(d)
         }
     }
     let up = kind == 2 || kind == 4 || kind == 26
@@ -165,6 +184,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
             let id = hitbox.index
             let act = hitbox.action.clone()
             invoke(mut d,links,mut tasks,act,id)
+            sync_tooltip(d)
             return true
         }
     }

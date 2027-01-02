@@ -12,9 +12,13 @@ priv fn segment(p: Obj,x: f64,y: f64,x2: f64,y2: f64) needs { UI } {
 priv fn symbol(v: Surface,b: BoxRect,name: str,ink: u64) needs { Mac,UI } {
     let path = UI.path(UI.paths())
     match name {
-        "focus" => {
+        "sidebar" => {
             UI.outline(path,rect(1.5,1.5,13.0,13.0),2.0,2.0)
             segment(path,6.5,1.5,6.5,14.5)
+            for y in [5.0f64,8.0,11.0] { segment(path,3.6,y,4.4,y) }
+        },
+        "focus" => {
+            UI.outline(path,rect(1.5,1.5,13.0,13.0),2.0,2.0)
         },
         "wall" => {
             for x in [1.5f64,9.5] {

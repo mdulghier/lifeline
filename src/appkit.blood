@@ -187,6 +187,7 @@ priv fn preview(args: Vec<str>) needs { Mac,UI,Video,Render,std.sys.Fs } fails {
         if path == "--2x" { d.scale = 2.0; continue }
         if path == "--overview" { d.wall = true; continue }
         if path == "--palette" { d.menu = "palette"; continue }
+        if path == "--no-sidebar" { d.sidebar = false; continue }
         let bytes = std.sys.Fs.read_regular_bounded(path,16777216)?.into_vec()
         let img = decode_frame(bytes)?
         let p = player()

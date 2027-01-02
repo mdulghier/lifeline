@@ -9,6 +9,19 @@ priv fn question(title: str, hint: str, ok: str) -> str needs { Mac,UI } {
     fields[0].trim()
 }
 
+priv fn toggle_sidebar(mut d: Desktop) {
+    if d.wall {
+        d.wall = false
+        d.peek = false
+        d.history = 0
+        d.zoom = false
+        d.sidebar = true
+    } else {
+        d.sidebar = !d.sidebar
+    }
+    d.dirty = true
+}
+
 priv fn action(mut d: Desktop, links: [Link],mut tasks: DesktopTasks, command: str, index: u64 = 0)
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs }
     fails { Error } {
@@ -30,7 +43,7 @@ priv fn action(mut d: Desktop, links: [Link],mut tasks: DesktopTasks, command: s
     d.dirty = true
     let i = d.active
     let was_held = d.held
-    if cmd != "full" { release_input(mut d,links) }
+    if cmd != "full" && cmd != "sidebar" { release_input(mut d,links) }
     if cmd == "close" { return }
     if has_word(cmd,"palette|machines|keys|media|display|watch") {
         d.menu = cmd
@@ -73,8 +86,9 @@ priv fn action(mut d: Desktop, links: [Link],mut tasks: DesktopTasks, command: s
     }
     if d.tiles.is_empty() { return }
     let name = d.tiles[i].machine.name.clone()
-    if d.wall && !has_word(cmd,"select|focus|wall|page|full|reconnect|remove|update") { fail Error { message:"Select a machine in Focus first" } }
+    if d.wall && !has_word(cmd,"select|focus|wall|page|full|sidebar|reconnect|remove|update") { fail Error { message:"Select a machine in Focus first" } }
     if cmd == "full" { UI.full(d.window,0); return }
+    if cmd == "sidebar" { toggle_sidebar(mut d); return }
     if cmd == "select" || cmd == "focus" || cmd == "wall" || cmd == "page" {
         d.history = 0
         d.zoom = false
