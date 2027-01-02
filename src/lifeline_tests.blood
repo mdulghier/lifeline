@@ -184,3 +184,49 @@ test "a pending 1Password request cannot cross a reconnect or a switch to histor
         assert !can_type(d,p)
     }
 }
+
+test "control outlives blur, stale video and USB loss while input waits for a focused, fresh picture" {
+    provide { std.sys.Host } {
+        let null = Obj { raw:0 }
+        let d = Desktop { app:null,window:null,root:null,held:true,buttons:1 }
+        d.tiles.push(Tile { machine:Machine { name:"sample",host:"host.example" },player:Player { layer:null },live:true,usb:true,last:5000 })
+        let links = Vec.new_linear<Link>()
+        defer close_all(move links)
+        gate(mut d,links.view_linear(),5000)
+        assert d.flow && d.buttons == 1
+        d.focused = false
+        gate(mut d,links.view_linear(),5000)
+        assert d.held && !d.flow && d.buttons == 0
+        d.focused = true
+        assert sending(d,5000) && !sending(d,6201)
+        d.tiles[0].usb = false
+        assert !sending(d,5000)
+        d.tiles[0].usb = true
+        d.tiles[0].live = false
+        gate(mut d,links.view_linear(),5000)
+        assert d.held && !d.flow
+        d.tiles[0].live = true
+        gate(mut d,links.view_linear(),5000)
+        assert d.flow
+    }
+}
+
+test "the click that brings the window forward stays local in either event order" {
+    let null = Obj { raw:0 }
+    let d = Desktop { app:null,window:null,root:null,woke:12.5 }
+    assert wakes(d,false,99.0)
+    assert wakes(d,true,12.4)
+    assert !wakes(d,true,12.6)
+}
+
+test "taking control is refused with a reason, never silently" {
+    provide { std.sys.Host, std.os.Libc } {
+        let null = Obj { raw:0 }
+        let d = Desktop { app:null,window:null,root:null }
+        d.tiles.push(Tile { machine:Machine { name:"sample",host:"host.example" },player:Player { layer:null } })
+        assert (try take_control(mut d)).is_err() && !d.held
+        d.tiles[0].session = .Some(Session { host:"host.example" })
+        d.tiles[0].busy = true
+        assert (try take_control(mut d)).is_err() && !d.held
+    }
+}

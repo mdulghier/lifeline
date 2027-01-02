@@ -39,7 +39,9 @@ priv fn delta(v: f64) -> u8 { ((std.num.clamp(v,-127.0,127.0).to_i64()+256)%256)
 
 priv fn transmit(d: Desktop,links: [Link],move data: Vec<u8>) needs { std.sys.Clock } {
     let i = d.active
-    let _ = links[i].command.try_send(.Input(move data,now(),d.tiles[i].connection))
+    let time = now()
+    if !sending(d,time) { return }
+    let _ = links[i].command.try_send(.Input(move data,time,d.tiles[i].connection))
 }
 
 // Suppress duplicate presses and releases that belong to a local shortcut.

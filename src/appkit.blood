@@ -79,6 +79,8 @@ pub extern service UI {
     @objc("charactersIgnoringModifiers") fn chars(o: Obj) -> Option<Obj>;
     @objc("characters") fn chars_full(o: Obj) -> Option<Obj>;
     @objc("isARepeat") fn repeat_key(o: Obj) -> bool;
+    @objc("timestamp") fn stamp(o: Obj) -> f64;
+    fn uptime() -> f64 = "CACurrentMediaTime";
     @objc("locationInWindow") fn location(o: Obj) -> Point;
     @objc("deltaX") fn dx(o: Obj) -> f64;
     @objc("deltaY") fn dy(o: Obj) -> f64;

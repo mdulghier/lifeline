@@ -25,6 +25,7 @@ priv struct Desktop {
     picker: Option<Picker> = .None,
     pending: Option<Opening> = .None, remove: bool = false, reconnect: bool = false,
     history: u64 = 0, peek: bool = false, right_at: u64 = 0,
+    focused: bool = true, flow: bool = false, woke: f64 = 0.0, view: BoxRect = BoxRect { x: 0.0,y: 0.0,w: 0.0,h: 0.0 },
 }
 
 priv struct Choice { title: str, action: str, detail: str = "", index: u64 = 0 }

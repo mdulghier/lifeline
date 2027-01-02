@@ -1,14 +1,36 @@
 namespace lifeline
 
+// Let go of whatever is down on the remote. Control itself is untouched.
+priv fn settle(mut d: Desktop, links: [Link]) {
+    d.buttons = 0
+    if d.active < links.len { let _ = links[d.active].command.try_send(.Release) }
+}
+
 priv fn release_input(mut d: Desktop, links: [Link]) needs { std.os.Libc } {
     if d.owner >= 0 {
         std.os.close_quiet(std.os.from_raw(d.owner))
         d.owner = -1
     }
+    if d.held { settle(mut d,links) }
     d.buttons = 0
-    if d.held && d.active < links.len { let _ = links[d.active].command.try_send(.Release) }
     d.held = false
+    d.flow = false
     d.dirty = true
+}
+
+// Control is the user's choice and lasts until they give it up. Input only
+// flows while this window has the keyboard and shows a fresh picture.
+priv fn sending(d: Desktop,time: u64) -> bool {
+    if !d.held || !d.focused || d.active >= d.tiles.len() { return false }
+    let t = d.tiles[d.active]
+    t.live && t.usb && time <= t.last+1200
+}
+
+// A pause releases the remote keys and keeps control. Nothing is queued.
+priv fn gate(mut d: Desktop,links: [Link],time: u64) {
+    let on = sending(d,time)
+    if d.flow && !on { settle(mut d,links) }
+    d.flow = on
 }
 
 priv fn received(mut d: Desktop,i: u64,move event: Event,t: u64) needs { Mac,Video } {
@@ -55,9 +77,20 @@ priv fn received(mut d: Desktop,i: u64,move event: Event,t: u64) needs { Mac,Vid
     }
 }
 
+priv fn take_control(mut d: Desktop) needs { std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
+    if d.held || d.wall || d.history != 0 || d.active >= d.tiles.len() { return }
+    let t = d.tiles[d.active]
+    if t.session.is_none() { fail Error { message:"${t.machine.name} is not connected" } }
+    if t.busy { fail Error { message:"Wait for the current action to finish" } }
+    d.owner = std.os.into_raw(claim(input_path(t.machine.host)?)?)
+    d.held = true
+    d.dirty = true
+}
+
 priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
     needs { Mac,Network,Video,UI,Vision,std.os.Libc,std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Threads } {
     let time = now()
+    let front = refocus(mut d)
     if !d.tiles.is_empty() && d.history == 0 && d.right_at > 0 && time >= d.right_at+240 && !d.wall && d.menu.is_empty() {
         d.wall = true
         d.peek = true
@@ -67,9 +100,6 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
     for i in 0..links.len {
         for _ in 0..36 {
             let .Ok(event) = links[i].events.try_recv() else { break }
-            if d.held && d.active == i && (event is .Offline(_) || event is .Signal(false) || event is .Usb(false)) {
-                release_input(mut d,links)
-            }
             received(mut d,i,move event,time)
         }
         let t = d.tiles[i]
@@ -106,11 +136,11 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: Tasks)
             notify(mut d,message)
         } }
     }
-    if !UI.key_window(d.window) {
+    if !front {
         d.right_at = 0
         if d.peek { d.peek = false; d.wall = false; d.dirty = true }
     }
-    if d.held && (!d.tiles[d.active].live || !d.tiles[d.active].usb || !UI.key_window(d.window)) { release_input(mut d,links) }
+    gate(mut d,links,time)
     if !d.message.is_empty() && time >= d.until { d.message = ""; d.dirty = true }
     let b = UI.bounds(UI.content(d.window))
     let scale = UI.scale(d.window)

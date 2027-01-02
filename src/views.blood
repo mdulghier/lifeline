@@ -160,12 +160,15 @@ priv fn focused(v: Surface,mut d: Desktop) needs { Mac,UI } {
     }
     let b = rect(x,103.0,w-x-18.0,h-152.0)
     d.surface = video(v,d.tiles[d.active],b,d.held,d.history,d.zoom)
+    d.view = b
     hit(mut d,b,"screen")
     let control = d.held
     let active = d.active
     let history = d.history
     let t = d.tiles[active]
+    let wait = if t.live { "USB input disconnected" } else { t.status.clone() }
     let display = if history > 0 { "History  ·  ${history}  /  ${t.history.len()}     Return to live" }
+        else if control && !(t.live && t.usb) { "⌨   Input paused     ·     $wait     ·     Right ⌘ to release" }
         else if !t.live { t.status.clone() }
         else if t.busy { "Working on $title…" }
         else if !t.usb { "USB input disconnected" }

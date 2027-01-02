@@ -109,10 +109,7 @@ priv fn action(mut d: Desktop, links: [Link],mut tasks: Tasks, command: str, ind
     }
     if cmd == "screen" {
         if d.history > 0 { d.history = 0; return }
-        if !was_held && d.tiles[i].live && d.tiles[i].usb && !d.tiles[i].busy && !d.wall {
-            d.owner = std.os.into_raw(claim(input_path(d.tiles[i].machine.host)?)?)
-            d.held = true
-        }
+        if !was_held { take_control(mut d)? }
         return
     }
     if cmd == "relative" { d.tiles[i].relative = !d.tiles[i].relative; return }

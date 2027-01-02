@@ -5,12 +5,24 @@ priv fn invoke(mut d: Desktop,links: [Link],mut tasks: Tasks,cmd: str,index: u64
     action(mut d,links,mut tasks,cmd,index) catch { Error { message } => notify(mut d,message) }
 }
 
+// Note when the window gets the keyboard, so the click that caused it can stay local.
+priv fn refocus(mut d: Desktop) -> bool needs { UI } {
+    let front = UI.key_window(d.window)
+    if front && !d.focused { d.woke = UI.uptime() }
+    d.focused = front
+    front
+}
+
+// A click that brings Lifeline forward only does that, whichever of the
+// click and the activation reaches the queue first.
+priv fn wakes(d: Desktop,front: bool,stamp: f64) -> bool { !front || stamp <= d.woke }
+
 priv fn handle(mut d: Desktop,links: [Link],mut tasks: Tasks,e: Obj) -> bool
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
     let kind = UI.kind(e)
     let i = d.active
     if !(UI.event_window(e) is .Some(win) && win == d.window) { return false }
-    if d.held && (!UI.key_window(d.window) || now() > d.tiles[i].last+1200) { release_input(mut d,links) }
+    let front = refocus(mut d)
     if kind == 10 || kind == 11 || kind == 12 {
         let code = UI.code(e)
         let flags = UI.flags(e)
@@ -113,6 +125,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: Tasks,e: Obj) -> bool
         }
     }
     let up = kind == 2 || kind == 4 || kind == 26
+    let press = kind == 1 || kind == 3 || kind == 25
     let mask = if kind <= 2 { 1u64 } else if kind <= 4 { 2u64 } else { 4u64 }
     if up && (d.buttons & mask) == 0 { return false }
     if !up && p.y < 53.0 && p.x < 94.0 { return false }
@@ -122,8 +135,15 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: Tasks,e: Obj) -> bool
         d.dirty = true
         return true
     }
-    if d.held && (inside(d.surface,p) && p.y >= 103.0 && p.y < d.h-49.0 && p.x > std.num.clamp(d.w*0.181,166.0,252.0)+18.0 && p.x < d.w-18.0 ||
-        kind == 2 || kind == 4 || kind == 26) {
+    let waking = press && wakes(d,front,UI.stamp(e))
+    if press && !front {
+        UI.activate(d.app,true)
+        UI.show(d.window,0)
+    }
+    // Under control the whole viewport belongs to the remote, so a click in
+    // the bars beside the picture does not fall through and end control.
+    if d.held && (up || inside(d.view,p)) {
+        if waking || !(up || inside(d.surface,p)) { return true }
         if !d.tiles[i].relative {
             transmit(d,links,absolute(p,d.surface))
         } else if kind == 5 || kind == 6 || kind == 7 || kind == 27 {
