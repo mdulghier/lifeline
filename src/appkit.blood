@@ -181,6 +181,7 @@ priv fn preview(args: Vec<str>) needs { Mac,UI,Video,Render,std.sys.Fs } fails {
     let d = create_window()
     defer Mac.release(d.window)
     defer clear_tiles(mut d)
+    let drag_preview = false
     for i in 2..args.len() {
         let path = args[i].clone()
         if path == "--1x" { d.scale = 1.0; continue }
@@ -188,6 +189,7 @@ priv fn preview(args: Vec<str>) needs { Mac,UI,Video,Render,std.sys.Fs } fails {
         if path == "--overview" { d.wall = true; continue }
         if path == "--palette" { d.menu = "palette"; continue }
         if path == "--no-sidebar" { d.sidebar = false; continue }
+        if path == "--drag" { drag_preview = true; continue }
         let bytes = std.sys.Fs.read_regular_bounded(path,16777216)?.into_vec()
         let img = decode_frame(bytes)?
         let p = player()
@@ -198,6 +200,17 @@ priv fn preview(args: Vec<str>) needs { Mac,UI,Video,Render,std.sys.Fs } fails {
         d.tiles.push(move tile)
     }
     if !d.tiles.is_empty() && !d.wall { d.history = 1 }
+    if drag_preview && d.tiles.len() >= 2 {
+        let dst = std.num.min(2u64,d.tiles.len()-1)
+        let origin_card = if d.wall { overview_slot(overview_layout(d.w,d.h,d.tiles.len(),d.active),0) }
+            else { sidebar_slot(sidebar_layout(d.w,d.h,d.tiles.len(),d.active),0) }
+        let target_card = if d.wall { overview_slot(overview_layout(d.w,d.h,d.tiles.len(),d.active),dst) }
+            else { sidebar_slot(sidebar_layout(d.w,d.h,d.tiles.len(),d.active),dst) }
+        let start_pt = Point { x:origin_card.x+origin_card.w*0.5,y:origin_card.y+origin_card.h*0.5 }
+        let drag = start_drag(d,0,start_pt)
+        let moved = drag_move(d,drag,Point { x:target_card.x+target_card.w*0.5+14.0,y:target_card.y+target_card.h*0.5-18.0 })
+        d.drag = .Some(move moved)
+    }
     paint(mut d)
     draw_png(d,args[1])?
 }

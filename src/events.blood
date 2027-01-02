@@ -35,6 +35,27 @@ priv fn refocus(mut d: Desktop) -> bool needs { UI } {
 // click and the activation reaches the queue first.
 priv fn wakes(d: Desktop,front: bool,stamp: f64) -> bool { !front || stamp <= d.woke }
 
+priv fn start_drag(d: Desktop, index: u64, p: Point) -> Drag {
+    let card = if d.wall {
+        overview_slot(overview_layout(d.w,d.h,d.tiles.len(),d.active),index)
+    } else {
+        sidebar_slot(sidebar_layout(d.w,d.h,d.tiles.len(),d.active),index)
+    }
+    Drag { from: index,to: index,wall: d.wall,origin: p,pointer: p,card,active: false }
+}
+
+priv fn drag_move(d: Desktop, drag: Drag, p: Point) -> Drag {
+    let next = drag.clone()
+    next.pointer = p
+    if !next.active {
+        let dx = p.x-drag.origin.x
+        let dy = p.y-drag.origin.y
+        if dx*dx+dy*dy >= 36.0 { next.active = true }
+    }
+    if next.active { next.to = drop_target(d,next,p) }
+    next
+}
+
 priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> bool
     needs { Mac,UI,Network,Vision,Vault,std.os.Libc,std.sys.Process,std.sys.Threads,std.sys.Clock,std.sys.Env,std.sys.Fs } {
     let kind = UI.kind(e)
@@ -49,6 +70,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
         let shift = (flags & 131072) != 0
         let opt = (flags & 524288) != 0
         if kind == 12 && code == 54 {
+            if d.drag.is_some() { d.drag = .None; d.dirty = true }
             if (flags & 16) != 0 {
                 release_input(mut d,links)
                 d.right_at = now()
@@ -58,7 +80,13 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
             }
             return true
         }
+        if kind == 10 && code == 53 && d.drag.is_some() {
+            d.drag = .None
+            d.dirty = true
+            return true
+        }
         if kind == 10 && cmd {
+            if d.drag.is_some() { d.drag = .None; d.dirty = true }
             if UI.repeat_key(e) { return true }
             let key = hid(code)
             if code == 12 { d.quit = true; return true }
@@ -87,6 +115,7 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
             }
             return false
         }
+        if d.drag is .Some(drag) && drag.active { return true }
         if !d.menu.is_empty() {
             if kind != 10 { return true }
             let count = d.options.len()
@@ -129,6 +158,46 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
         kind != 22 && kind != 25 && kind != 26 && kind != 27 { return false }
     let pos = UI.location(e)
     let p = Point { x:pos.x,y:d.h-pos.y }
+    if d.drag is .Some(drag) {
+        if kind == 6 {
+            let updated = drag_move(d,drag,p)
+            let active = updated.active
+            d.drag = .Some(move updated)
+            if active {
+                if !d.hover.is_empty() {
+                    d.hover = ""
+                    sync_tooltip(d)
+                }
+                d.dirty = true
+            }
+            return true
+        }
+        if kind == 2 {
+            let from = drag.from
+            let active = drag.active
+            let target = if active { drop_target(d,drag,p) } else { from }
+            d.drag = .None
+            d.dirty = true
+            if active {
+                if from != target { d.reorder = .Some(Reorder { from,to:target }) }
+            } else {
+                invoke(mut d,links,mut tasks,"select",from)
+                sync_tooltip(d)
+            }
+            return true
+        }
+        if kind == 3 {
+            d.drag = .None
+            d.dirty = true
+            return true
+        }
+        if kind == 5 || kind == 1 {
+            d.drag = .None
+            d.dirty = true
+        } else {
+            return true
+        }
+    }
     if kind == 5 {
         let hovered = ""
         for item in d.hits {
@@ -183,6 +252,10 @@ priv fn handle(mut d: Desktop,links: [Link],mut tasks: DesktopTasks,e: Obj) -> b
         if inside(hitbox.area,p) {
             let id = hitbox.index
             let act = hitbox.action.clone()
+            if act == "select" && d.menu.is_empty() && d.tiles.len() > 1 {
+                d.drag = .Some(start_drag(d,id,p))
+                return true
+            }
             invoke(mut d,links,mut tasks,act,id)
             sync_tooltip(d)
             return true

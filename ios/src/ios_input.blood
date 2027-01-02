@@ -14,12 +14,81 @@ priv fn click_mouse(d:Desktop,links:[Link],name:str) needs { std.sys.Clock } {
     transmit(d,links,binary_key(2,name,false))
 }
 
+priv fn handle_reorder(mut d:Desktop,mut u:TouchState,g:Obj,kind:str,state:i64,view:Obj) needs { Mac,UI,UIKit } {
+    let count = d.tiles.len()
+    if !d.menu.is_empty() || count < 2 {
+        d.drag = .None
+        d.dirty = true
+        return
+    }
+    let from = std.num.parse_u64(kind[8..kind.len()]) ?? count
+    if from >= count || state == 4 || state == 5 {
+        d.drag = .None
+        d.dirty = true
+        return
+    }
+    let .Some(scroll) = UIKit.superview(view) else {
+        d.drag = .None
+        d.dirty = true
+        return
+    }
+    let in_scroll = UIKit.position(g,scroll)
+    let in_root = UIKit.position(g,d.root)
+    let to = from
+    let slot_rect = rect(0.0,0.0,0.0,0.0)
+    if d.wall {
+        let (columns,step,row) = touch_overview_grid(d.w,count)
+        let rows = (count+columns-1)/columns
+        let col = std.num.clamp(std.f64.floor((in_scroll.x-8.0)/step),0.0,(columns-1).to_f64()).to_u64()
+        let r = std.num.clamp(std.f64.floor((in_scroll.y+8.0)/row),0.0,(rows-1).to_f64()).to_u64()
+        to = std.num.min(count-1,r*columns+col)
+        slot_rect = touch_overview_slot(columns,step,row,to)
+    } else {
+        if count < 3 {
+            d.drag = .None
+            d.dirty = true
+            return
+        }
+        let visible = count-1
+        let (cw,ch) = touch_strip_metrics(u.strip_frame,u.side_strip)
+        let pos = if u.side_strip {
+            std.num.clamp(std.f64.floor((in_scroll.y+6.0)/(ch+12.0)),0.0,(visible-1).to_f64()).to_u64()
+        } else {
+            std.num.clamp(std.f64.floor((in_scroll.x+6.0)/(cw+12.0)),0.0,(visible-1).to_f64()).to_u64()
+        }
+        to = strip_tile_index(d.active,pos)
+        slot_rect = touch_strip_slot(cw,ch,u.side_strip,pos)
+    }
+    u.drop_rect = UIKit.convert_rect(scroll,slot_rect,d.root)
+    if state == 1 {
+        let card = UIKit.convert_rect(view,UI.bounds(view),d.root)
+        d.drag = .Some(Drag { from,to,wall:d.wall,origin:in_root,pointer:in_root,card,active:true })
+        d.dirty = true
+    } else if state == 2 {
+        if d.drag is .Some(drag) {
+            let next = drag.clone()
+            next.pointer = in_root
+            next.to = to
+            d.drag = .Some(move next)
+            d.dirty = true
+        }
+    } else if state == 3 {
+        d.drag = .None
+        d.dirty = true
+        if from != to { d.reorder = .Some(Reorder { from,to }) }
+    }
+}
+
 priv fn handle_gesture(mut d:Desktop,mut u:TouchState,links:[Link],g:Obj)
     needs { UIKit,UI,Mac,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
-    if !d.menu.is_empty() || d.wall || d.history > 0 || d.tiles.is_empty() { return }
     let kind = string_of(UIKit.action(g))
     let state = UIKit.state(g)
     let view = UIKit.view(g)
+    if kind.starts_with("reorder ") {
+        handle_reorder(mut d,mut u,g,kind,state,view)
+        return
+    }
+    if !d.menu.is_empty() || d.wall || d.history > 0 || d.tiles.is_empty() { return }
     if kind == "zoom" || kind == "pan" {
         if kind == "zoom" {
             u.scale = std.num.clamp(u.scale*UIKit.factor(g),1.0,5.0)

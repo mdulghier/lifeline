@@ -134,6 +134,7 @@ priv linear struct DesktopTasks { sessions: Tasks, lookups: Vec<Lookup> }
 priv fn tick(mut d: Desktop,links: [Link],mut tasks: DesktopTasks)
     needs { Mac,Network,Video,UI,Vision,std.os.Libc,std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Threads } {
     let time = now()
+    let was_focused = d.focused
     let front = refocus(mut d)
     if !d.tiles.is_empty() && d.history == 0 && d.right_at > 0 && time >= d.right_at+240 && !d.wall && d.menu.is_empty() {
         d.wall = true
@@ -151,6 +152,7 @@ priv fn tick(mut d: Desktop,links: [Link],mut tasks: DesktopTasks)
     if !front {
         d.right_at = 0
         if d.peek { d.peek = false; d.wall = false; d.dirty = true }
+        if was_focused && d.drag.is_some() { d.drag = .None; d.dirty = true }
     }
     let b = UI.bounds(UI.content(d.window))
     let scale = UI.scale(d.window)
@@ -176,9 +178,69 @@ priv fn clear_tiles(mut d: Desktop) needs { Mac, Video } {
     d.tiles.clear()
 }
 
+priv fn remap_index(index: u64, from: u64, to: u64) -> u64 {
+    if index == from { to }
+    else if from < to && index > from && index <= to { index-1 }
+    else if from > to && index >= to && index < from { index+1 }
+    else { index }
+}
+
+priv fn preview_index(slot: u64, from: u64, to: u64) -> u64 {
+    if slot == to { from }
+    else if from < to && slot >= from && slot < to { slot+1 }
+    else if from > to && slot > to && slot <= from { slot-1 }
+    else { slot }
+}
+
+priv fn reorder_tiles(mut d: Desktop, from: u64, to: u64) -> bool {
+    let n = d.tiles.len()
+    if from == to || from >= n || to >= n { return false }
+    let .Ok(tile) = (try d.tiles.remove(from)) else { return false }
+    if (try d.tiles.insert(to,move tile)).is_err() { return false }
+    d.active = remap_index(d.active,from,to)
+    d.drag = .None
+    d.dirty = true
+    true
+}
+
+priv fn reorder_links(mut links: Vec<Link>, from: u64, to: u64) {
+    let n = links.len_linear()
+    if from == to || from >= n || to >= n { return }
+    let after = Vec.new_linear<Link>()
+    let mid = Vec.new_linear<Link>()
+    let high = std.num.max(from,to)
+    while links.len_linear() > high+1 { after.push_linear(links.pop_linear() ?? break) }
+    if from < to {
+        while links.len_linear() > from+1 { mid.push_linear(links.pop_linear() ?? break) }
+        if (try links.pop_linear()) is .Ok(moved) {
+            while !mid.is_empty_linear() { links.push_linear(mid.pop_linear() ?? break) }
+            links.push_linear(move moved)
+        }
+    } else {
+        if (try links.pop_linear()) is .Ok(moved) {
+            while links.len_linear() > to { mid.push_linear(links.pop_linear() ?? break) }
+            links.push_linear(move moved)
+            while !mid.is_empty_linear() { links.push_linear(mid.pop_linear() ?? break) }
+        }
+    }
+    while !mid.is_empty_linear() { links.push_linear(mid.pop_linear() ?? break) }
+    while !after.is_empty_linear() { links.push_linear(after.pop_linear() ?? break) }
+    close_all(move mid)
+    close_all(move after)
+}
+
+priv fn reorder_connections(mut d: Desktop, mut links: Vec<Link>, from: u64, to: u64)
+    needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    if !reorder_tiles(mut d,from,to) { return }
+    reorder_links(mut links,from,to)
+    persist_order(d.tiles)?
+}
+
 // Move only the tail of the linear channel list. Other streams and their tasks stay alive.
 priv fn edit_connections(mut d: Desktop,mut links: Vec<Link>,mut tasks: Tasks)
     needs { Mac,Network,Video,std.sys.Threads,std.sys.Clock,std.sys.Random } fails { Error } {
+    d.drag = .None
+    d.reorder = .None
     let tail = Vec.new_linear<Link>()
     defer {
         while !tail.is_empty_linear() { links.push_linear(tail.pop_linear() ?? break) }
@@ -249,6 +311,10 @@ priv fn desktop(list: Vec<Machine>, secrets: Vec<str>, test_ms: u64)
         }
         if d.remove || d.pending.is_some() {
             edit_connections(mut d,mut links,mut tasks.sessions) catch { Error { message } => notify(mut d,message) }
+        }
+        if d.reorder is .Some(move_op) {
+            d.reorder = .None
+            reorder_connections(mut d,mut links,move_op.from,move_op.to) catch { Error { message } => notify(mut d,message) }
         }
         if test_ms > 0 {
             if now()-start >= test_ms { break }

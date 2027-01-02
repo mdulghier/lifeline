@@ -16,6 +16,7 @@ priv fn dismiss(mut d:Desktop,mut u:TouchState) needs { UIKit } {
     u.software = false
     u.value = ""
     d.menu = ""
+    d.drag = .None
     d.dirty = true
 }
 

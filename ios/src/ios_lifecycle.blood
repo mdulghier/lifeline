@@ -55,6 +55,8 @@ pub extern service UIKit {
     @objc("setHidden:") fn hide(o:Obj,value:bool);
     @objc("setUserInteractionEnabled:") fn interactive(o:Obj,value:bool);
     @objc("removeFromSuperview") fn remove(o:Obj);
+    @objc("superview") fn superview(o:Obj) -> Option<Obj>;
+    @objc("convertRect:toView:") fn convert_rect(v:Obj,move r:BoxRect,to:Obj) -> BoxRect;
     @objc("setTintColor:") fn tint(o:Obj,col:Obj);
     @objc("setTextColor:") fn ink(o:Obj,col:Obj);
     @objc("setTextAlignment:") fn align(o:Obj,align:i64);
@@ -243,6 +245,11 @@ priv linear struct Mobile {
             UIKit.fps(m.display,if m.d.tiles.is_empty() { 15 } else { 60 })
             m.u.signature = ""
         }
+        if m.d.reorder is .Some(move_op) {
+            m.d.reorder = .None
+            reorder_connections(mut m.d,mut m.links,move_op.from,move_op.to) catch { Error { message } => notify(mut m.d,message) }
+            m.u.signature = ""
+        }
         if m.u.active {
             if m.u.software && (!m.d.held || !UIKit.focused(m.u.keyboard)) {
                 dismiss(mut m.d,mut m.u)
@@ -258,6 +265,8 @@ priv fn route_touch(mut m:Mobile,cmd:u64,arg:Obj)
     needs { Mac,UI,UIKit,Video,Network,Vision,std.sys.Threads,std.sys.Clock,std.os.Libc,std.sys.Env,std.sys.Fs } fails { Error } {
     if cmd == selector("sceneWillResignActive:") || cmd == selector("sceneDidEnterBackground:") {
         release_input(mut m.d,m.links.view_linear())
+        m.d.drag = .None
+        clear_view(m.d.root,300)
         m.u.active = false
         m.d.focused = false
         UIKit.hide(m.d.root,true)

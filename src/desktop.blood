@@ -14,6 +14,11 @@ priv struct Tile {
 }
 
 priv struct Hit { area: BoxRect, action: str, index: u64 }
+@derive(Copy)
+priv struct Reorder { from: u64, to: u64 }
+priv struct Drag {
+    from: u64, to: u64, wall: bool, origin: Point, pointer: Point, card: BoxRect, active: bool = false,
+}
 priv struct Desktop {
     app: Obj, window: Obj, root: Obj, scene: Option<Obj> = .None,
     w: f64 = 0.0, h: f64 = 0.0, scale: f64 = 2.0,
@@ -24,6 +29,7 @@ priv struct Desktop {
     message: str = "", until: u64 = 0, page: u64 = 0, zoom: bool = false,
     picker: Option<Picker> = .None,
     pending: Option<Opening> = .None, remove: bool = false, reconnect: bool = false,
+    drag: Option<Drag> = .None, reorder: Option<Reorder> = .None,
     history: u64 = 0, peek: bool = false, right_at: u64 = 0,
     focused: bool = true, flow: bool = false, woke: f64 = 0.0, view: BoxRect = BoxRect { x: 0.0,y: 0.0,w: 0.0,h: 0.0 },
     sidebar: bool = true,

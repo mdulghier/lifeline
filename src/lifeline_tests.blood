@@ -253,3 +253,111 @@ test "sidebar collapses cleanly, preserves control and reopens from overview" {
     assert !is_sidebar_shortcut(1,false,false,false)
     assert !is_sidebar_shortcut(11,false,false,true)
 }
+
+test "reordering tiles keeps the active session, matches live preview order and preserves saved profiles" {
+    let null = Obj { raw:0 }
+    let names = ["atlas","beta","cobalt","delta"]
+    for from in 0..4u64 {
+        for to in 0..4u64 {
+            let d = Desktop { app:null,window:null,root:null,active:1,held:true,history:2 }
+            for name in names {
+                d.tiles.push(Tile { machine:Machine { name:name.clone(),host:"$name.example" },player:Player { layer:null } })
+            }
+            let expected: Vec<str> = []
+            for slot in 0..4u64 { expected.push(names[preview_index(slot,from,to)].clone()) }
+            let moved = reorder_tiles(mut d,from,to)
+            assert moved == (from != to)
+            for slot in 0..4u64 { assert d.tiles[slot].machine.name == expected[slot] }
+            assert d.tiles[d.active].machine.name == "beta"
+            assert d.held && d.history == 2
+        }
+    }
+    let saved: Vec<Machine> = [
+        Machine { name:"atlas",host:"atlas.example" },
+        Machine { name:"beta",host:"beta.example" },
+        Machine { name:"cobalt",host:"cobalt.example" },
+        Machine { name:"external",host:"external.example" },
+    ]
+    assert reordered_profiles(saved,[saved[0].clone(),saved[1].clone(),saved[2].clone()]).is_none()
+    let updated = reordered_profiles(saved,[
+        Machine { name:"cobalt",host:"cobalt.example" },
+        Machine { name:"temp",host:"temp.example" },
+        Machine { name:"atlas",host:"atlas.example" },
+        Machine { name:"removed",host:"removed.example" },
+        Machine { name:"beta",host:"beta.example" },
+    ])
+    assert updated is .Some(list) && list.len() == 4
+        && list[0].name == "cobalt" && list[1].name == "atlas"
+        && list[2].name == "beta" && list[3].name == "external"
+}
+
+test "reordering linear stream links moves workers in lockstep without disconnecting" {
+    provide { std.sys.Threads.Live } {
+        let links = Vec.new_linear<Link>()
+        defer close_all(move links)
+        for id in 0..4u64 {
+            let events = std.sync.Channel.new<Event>(4)
+            let sink = events.sink()
+            let _ = sink.try_send(.Latency(id+10))
+            std.sync.Sink.release(move sink)
+            let commands = std.sync.Channel.unbounded<Wire>()
+            let command = commands.sink()
+            let started = std.sys.Thread.spawn(move commands,std.sys.Thread.Options {}) { move rx =>
+                let _ = try rx.recv()
+                std.sync.Channel.release(move rx)
+            }
+            match move started {
+                .Ok(thread) => links.push_linear(Link { command:move command,events:move events,thread:move thread }),
+                .Err(e) => {
+                    std.sync.Channel.release(move e.arg)
+                    std.sync.Sink.release(move command)
+                    std.sync.Channel.release(move events)
+                    fail Error { message:"spawn failed" }
+                },
+            }
+        }
+        reorder_links(mut links,0,3)
+        reorder_links(mut links,2,1)
+        let order: Vec<u64> = []
+        for link in links.view_linear() {
+            if link.events.try_recv() is .Ok(.Latency(v)) { order.push(v) }
+        }
+        assert order == [11u64,13,12,10]
+    }
+}
+
+test "drag threshold and drop targets resolve cleanly in both sidebar and overview grid" {
+    let null = Obj { raw:0 }
+    let d = Desktop { app:null,window:null,root:null,w:1220.0,h:782.0,wall:false,sidebar:true }
+    for i in 0..5u64 {
+        d.tiles.push(Tile { machine:Machine { name:"m$i",host:"m$i.example" },player:Player { layer:null } })
+    }
+    let s = sidebar_layout(d.w,d.h,d.tiles.len(),d.active)
+    let first = sidebar_slot(s,0)
+    let origin = Point { x:first.x+first.w*0.5,y:first.y+first.h*0.5 }
+    let drag = start_drag(d,0,origin)
+    let tiny = drag_move(d,drag,Point { x:origin.x+3.0,y:origin.y+3.0 })
+    assert !tiny.active && tiny.to == 0
+    let third = sidebar_slot(s,2)
+    let moved = drag_move(d,tiny,Point { x:origin.x,y:third.y+third.h*0.5 })
+    assert moved.active && moved.to == 2
+    let bottom = drag_move(d,moved,Point { x:origin.x,y:d.h+200.0 })
+    assert bottom.to == s.end-1
+    let top = drag_move(d,moved,Point { x:origin.x,y:-50.0 })
+    assert top.to == s.start
+
+    d.wall = true
+    let g = overview_layout(d.w,d.h,d.tiles.len(),d.active)
+    let cell0 = overview_slot(g,0)
+    let g_origin = Point { x:cell0.x+cell0.w*0.5,y:cell0.y+cell0.h*0.5 }
+    let g_drag = start_drag(d,0,g_origin)
+    let cell4 = overview_slot(g,4)
+    let g_moved = drag_move(d,g_drag,Point { x:cell4.x+cell4.w*0.5,y:cell4.y+cell4.h*0.5 })
+    assert g_moved.active && g_moved.to == 4
+    // Dropping in the empty bottom-right cell of a 5-tile 3x2 grid snaps to the last tile.
+    let trailing = drag_move(d,g_moved,Point { x:d.w-20.0,y:d.h-40.0 })
+    assert trailing.to == 4
+    let cell1 = overview_slot(g,1)
+    let g_back = drag_move(d,g_moved,Point { x:cell1.x+cell1.w*0.5,y:cell1.y+cell1.h*0.5 })
+    assert g_back.to == 1
+}

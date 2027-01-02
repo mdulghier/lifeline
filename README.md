@@ -46,7 +46,7 @@ Enter a machine name, the Comet hostname or IPv4 address with an optional port, 
   <img src="assets/screenshots/iphone.png" height="560" alt="Lifeline on iPhone with a compact toolbar and scrolling live previews">
 </p>
 
-- **Switch machines.** Overview shows live consoles. Wide iPad windows put other machines in a collapsible sidebar beside the picture. Tall windows put them below it. Use ⌘0 for Overview, ⌘1–9 to switch, ⌘B to hide or show the sidebar, ⌘K to search and ⌘N to add a machine.
+- **Switch machines.** Overview shows live consoles. Wide iPad windows put other machines in a collapsible sidebar beside the picture. Tall windows put them below it. Hold and drag a preview in Overview or the strip to reorder machines. Use ⌘0 for Overview, ⌘1–9 to switch, ⌘B to hide or show the sidebar, ⌘K to search and ⌘N to add a machine.
 - **Take control.** The first tap stays local. Tap again to click, drag with one finger, or hold to right-click. Pinch to zoom and pan with two fingers. In portrait, use the separate trackpad to point without covering the picture. Tap **Release** or press right ⌘ to stop sending input.
 - **Send keys.** Use a hardware keyboard or the US software keyboard. **Keys** has boot keys and custom shortcuts. **Paste** lets you review text and the number of Return presses. The machine menu also offers **Type password**.
 - **Read and watch.** **Capture** copies a snapshot or reads its text locally with Apple Vision. **Watch** checks two consecutive snapshots for text or a learned label. It can keep up to 15 recent frames in memory. Backgrounding the app disconnects streams and clears recent frames. Watches resume with the app.
@@ -76,7 +76,7 @@ Use a hostname or `hostname:port` reachable over trusted HTTPS. Lifeline uses th
 
 ## Drive the console
 
-Press ⌘0 for Overview, which shows up to nine consoles at a time. From a focused console, hold the right ⌘ key to peek at Overview and press a number to switch machines. Each session stays connected.
+Press ⌘0 for Overview, which shows up to nine consoles at a time. From a focused console, hold the right ⌘ key to peek at Overview and press a number to switch machines. Drag a machine in Overview or the Sessions sidebar to reorder sessions; saved machines keep their new order. Each session stays connected.
 
 ![Overview with a lock screen, a Linux terminal, a UEFI setup menu and an Ubuntu Server installation side by side](assets/screenshots/overview.png)
 

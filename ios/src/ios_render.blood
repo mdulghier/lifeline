@@ -69,6 +69,24 @@ priv fn render_touch(mut d:Desktop,mut u:TouchState,links:[Link]) needs { Mac,UI
         if UIKit.find(d.root,200) is .Some(overlay) { UI.frame(overlay,b) }
         place_sheet(d,u,h)
     }
+    clear_view(d.root,300)
+    if d.drag is .Some(drag) && drag.active && drag.from < d.tiles.len() {
+        let overlay = child(d.root,UIKit.views(),b)
+        UIKit.tag(overlay,300)
+        UIKit.interactive(overlay,false)
+        let slot = panel(overlay,u.drop_rect,0x151418,12.0)
+        UI.opacity(UI.root(slot),0.72f32)
+        outline(slot,0x8d8694u64,2.0)
+        let fx = drag.card.x+(drag.pointer.x-drag.origin.x)
+        let fy = drag.card.y+(drag.pointer.y-drag.origin.y)
+        let card_b = rect(fx,fy,drag.card.w,drag.card.h)
+        let ghost = panel(overlay,card_b,0x242228,12.0)
+        UI.opacity(UI.root(ghost),0.92f32)
+        outline(ghost,0xaaa6aeu64,1.5)
+        let t = d.tiles[drag.from]
+        let _ = panel(ghost,rect(12.0,card_b.h/2.0-4.0,8.0,8.0),if t.live { GREEN } else { AMBER },4.0)
+        let _ = caption(ghost,rect(28.0,0.0,card_b.w-40.0,card_b.h),t.machine.name,16.0,WHITE,0.35)
+    }
     clear_view(d.root,400)
     if !d.message.is_empty() {
         let w = std.f64.min(560.0,d.w-36.0)

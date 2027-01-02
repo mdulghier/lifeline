@@ -5,6 +5,8 @@ priv struct TouchState {
     fullscreen:bool = false, software:bool = false, scale:f64 = 1.0,
     pan:Point = Point { x:0.0,y:0.0 }, wheel:f64 = 0.0,
     signature:str = "", sheet:str = "", value:str = "", top:f64 = 0.0, bottom:f64 = 0.0, left:f64 = 0.0,
+    drop_rect:BoxRect = BoxRect { x:0.0,y:0.0,w:0.0,h:0.0 }, side_strip:bool = false,
+    strip_frame:BoxRect = BoxRect { x:0.0,y:0.0,w:0.0,h:0.0 },
 }
 
 priv fn reset_zoom(mut u:TouchState) {
@@ -50,7 +52,34 @@ priv fn position_video(mut d:Desktop,mut u:TouchState) needs { UIKit,UI } {
     UI.frame(player.layer,d.surface)
 }
 
-priv fn machine_card(parent:Obj,target:Obj,b:BoxRect,t:Tile,i:u64) needs { Mac,UI,UIKit } {
+priv fn touch_overview_grid(w:f64,count:u64) -> (u64,f64,f64) {
+    let columns = if w < 580.0 || count == 1 { 1u64 } else if w > 1050.0 && count > 4 { 3u64 } else { 2u64 }
+    let step = (w-16.0)/columns.to_f64()
+    let row = (step-16.0)*0.5625+48.0
+    (columns,step,row)
+}
+
+priv fn touch_overview_slot(columns:u64,step:f64,row:f64,slot:u64) -> BoxRect {
+    rect(16.0+(slot%columns).to_f64()*step,(slot/columns).to_f64()*row,step-16.0,row-16.0)
+}
+
+priv fn touch_strip_metrics(b:BoxRect,side:bool) -> (f64,f64) {
+    let w = if side { b.w } else { (b.h-32.0)*16.0/9.0 }
+    let h = w*0.5625+32.0
+    (w,h)
+}
+
+priv fn touch_strip_slot(w:f64,h:f64,side:bool,pos:u64) -> BoxRect {
+    let x = if side { 0.0 } else { (w+12.0)*pos.to_f64() }
+    let y = if side { (h+12.0)*pos.to_f64() } else { 0.0 }
+    rect(x,y,w,h)
+}
+
+priv fn strip_tile_index(active:u64,pos:u64) -> u64 {
+    if pos < active { pos } else { pos+1 }
+}
+
+priv fn machine_card(parent:Obj,target:Obj,b:BoxRect,t:Tile,i:u64,reorderable:bool) needs { Mac,UI,UIKit } {
     let _ = picture(parent,t,rect(b.x,b.y,b.w,b.h-32.0),0,false,i)
     let _ = panel(parent,rect(b.x+3.0,b.y+b.h-20.0,7.0,7.0),if t.live { GREEN } else { AMBER },3.5)
     let detail = if b.w > 300.0 { 125.0 } else { 60.0 }
@@ -58,7 +87,8 @@ priv fn machine_card(parent:Obj,target:Obj,b:BoxRect,t:Tile,i:u64) needs { Mac,U
     let stats = caption(parent,rect(b.x+b.w-detail,b.y+b.h-32.0,detail-2.0,32.0),"",13.0,MUTED)
     UIKit.align(stats,2)
     UIKit.tag(stats,1001+2*i.to_i64())
-    let _ = bind_button(parent,target,b,t.machine.name,"select $i")
+    let btn = bind_button(parent,target,b,t.machine.name,"select $i")
+    if reorderable { recognize_touch(btn,target,UIKit.holds(),"reorder $i") }
 }
 
 priv fn touch_overview(d:Desktop,u:TouchState,v:Obj,h:f64) needs { Mac,UI,UIKit } {
@@ -66,26 +96,26 @@ priv fn touch_overview(d:Desktop,u:TouchState,v:Obj,h:f64) needs { Mac,UI,UIKit 
     let _ = caption(v,rect(61.0,0.0,d.w-164.0,56.0),"Lifeline",24.0,WHITE,0.45)
     touch(v,u.target,rect(d.w-110.0,4.0,48.0,48.0),"Search","search","magnifyingglass")
     touch(v,u.target,rect(d.w-58.0,4.0,48.0,48.0),"Add machine","add","plus")
-    let columns = if d.w < 580.0 || d.tiles.len() == 1 { 1u64 } else if d.w > 1050.0 && d.tiles.len() > 4 { 3u64 } else { 2u64 }
-    let step = (d.w-16.0)/columns.to_f64()
-    let row = (step-16.0)*0.5625+48.0
+    let (columns,step,row) = touch_overview_grid(d.w,d.tiles.len())
     let grid = scroll(v,rect(0.0,64.0,d.w,h-64.0),d.w,((d.tiles.len()+columns-1)/columns).to_f64()*row)
+    let reorderable = d.tiles.len() > 1
     for i in 0..d.tiles.len() {
-        machine_card(grid,u.target,rect(16.0+(i%columns).to_f64()*step,(i/columns).to_f64()*row,step-16.0,row-16.0),d.tiles[i],i)
+        machine_card(grid,u.target,touch_overview_slot(columns,step,row,i),d.tiles[i],i,reorderable)
     }
 }
 
-priv fn strip(d:Desktop,u:TouchState,v:Obj,b:BoxRect,side:bool) needs { Mac,UI,UIKit } {
-    let w = if side { b.w } else { (b.h-32.0)*16.0/9.0 }
-    let h = w*0.5625+32.0
+priv fn strip(d:Desktop,mut u:TouchState,v:Obj,b:BoxRect,side:bool) needs { Mac,UI,UIKit } {
+    u.side_strip = side
+    u.strip_frame = b
+    let (w,h) = touch_strip_metrics(b,side)
     let n = (d.tiles.len()-1).to_f64()
     let list = scroll(v,b,if side { w } else { (w+12.0)*n-12.0 },if side { (h+12.0)*n } else { h })
-    let x = 0.0
-    let y = 0.0
+    let pos = 0u64
+    let reorderable = d.tiles.len() > 2
     for i in 0..d.tiles.len() {
         if d.active == i { continue }
-        machine_card(list,u.target,rect(x,y,w,h),d.tiles[i],i)
-        if side { y += h+12.0 } else { x += w+12.0 }
+        machine_card(list,u.target,touch_strip_slot(w,h,side,pos),d.tiles[i],i,reorderable)
+        pos += 1
     }
 }
 
@@ -157,7 +187,7 @@ priv fn console_layout(mut d:Desktop,mut u:TouchState,v:Obj,h:f64) needs { Mac,U
     touch(v,u.target,rect(end-96.0-cw,(bar-44.0)*0.5,cw,44.0),title,"control","",if d.held { RED } else { LINE })
     let _ = panel(v,rect(margin+44.0+lead,bar/2.0-4.0,8.0,8.0),if t.live { GREEN } else { AMBER },4.0)
     let _ = caption(v,rect(margin+60.0+lead,0.0,w-2.0*margin-cw-164.0-lead,bar),t.machine.name,if w < 600.0 { 18.0 } else { 22.0 },WHITE,0.4)
-    if side { strip(d,u,v,rect(margin,bar,side_w,h-bar),true) }
+    if side { strip(d,mut u,v,rect(margin,bar,side_w,h-bar),true) }
     let tools = if compact { 0.0 } else { 68.0 }
     let stats = if compact { 0.0 } else { 38.0 }
     let spare = h-bar-tools-stats
@@ -194,6 +224,6 @@ priv fn console_layout(mut d:Desktop,mut u:TouchState,v:Obj,h:f64) needs { Mac,U
         UIKit.tag(status,102)
     }
     if pad { trackpad(v,u,rect(x,y+stats,width,room-height-12.0),d.held) }
-    if thumb > 0.0 { strip(d,u,v,rect(x,h-tools-thumb,width,thumb-6.0),false) }
+    if thumb > 0.0 { strip(d,mut u,v,rect(x,h-tools-thumb,width,thumb-6.0),false) }
     tools_bar(v,u,rect(x,h-60.0,width,58.0),t,false)
 }

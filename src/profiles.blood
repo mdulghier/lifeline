@@ -116,3 +116,43 @@ priv fn updated_profiles(list: Vec<Machine>, m: Machine, password: str) -> Vec<M
     updated.push(m.clone())
     updated
 }
+
+priv fn has_host(list: Vec<Machine>, host: str) -> bool {
+    for m in list { if m.host == host { return true } }
+    false
+}
+
+priv fn same_order(a: Vec<Machine>, b: Vec<Machine>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].host != b[i].host || a[i].name != b[i].name { return false }
+    }
+    true
+}
+
+priv fn reordered_profiles(saved: Vec<Machine>, ordered: Vec<Machine>) -> Option<Vec<Machine>> {
+    let result: Vec<Machine> = []
+    for item in ordered {
+        for m in saved {
+            if m.host == item.host && !has_host(result,m.host) {
+                result.push(m.clone())
+                break
+            }
+        }
+    }
+    for m in saved {
+        if !has_host(result,m.host) { result.push(m.clone()) }
+    }
+    if same_order(saved,result) { return .None }
+    .Some(result)
+}
+
+priv fn persist_order(tiles: Vec<Tile>) needs { std.sys.Env,std.sys.Fs } fails { Error } {
+    let ordered: Vec<Machine> = []
+    for t in tiles {
+        if !t.temporary { ordered.push(t.machine.clone()) }
+    }
+    if ordered.len() < 2 { return }
+    let saved = profiles()?
+    if reordered_profiles(saved,ordered) is .Some(updated) { save_list(updated)? }
+}
